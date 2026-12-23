@@ -1,0 +1,287 @@
+"""One delivery per call. Only report what the provider has acknowledged."""
+
+import base64
+import re
+import time
+from urllib.parse import quote, urlsplit
+
+from app.api.routes.media import path, signed
+from app.core.config import GRAPH, LI_VERSION
+from app.social import ProviderError, check
+from app.social.oauth import bearer
+
+
+def upload_url(url, domain):
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not (
+        parsed.hostname == domain or (parsed.hostname or "").endswith("." + domain)
+    ):
+        raise ProviderError("Unexpected upload host.")
+    return url
+
+
+def poll(read, success, failure):
+    for _ in range(60):
+        state = read()
+        if state in success:
+            return
+        if state in failure:
+            raise ProviderError(
+                "Processing failed. Check the file format and duration."
+            )
+        time.sleep(5)
+    raise ProviderError("Processing timed out before publication. Check the provider.")
+
+
+def instagram(c, a, p, m, t):
+    root = GRAPH + "/" + a["external"]
+    h = {"Authorization": "Bearer " + t}
+    video = m["video"]
+    options = {"video_url" if video else "image_url": signed(m["id"])}
+    if p["kind"] == "story":
+        options["media_type"] = "STORIES"
+    else:
+        options["caption"] = p["caption"]
+        if video:
+            options.update(media_type="REELS", share_to_feed="true")
+    container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
+    poll(
+        lambda: check(
+            c.get(GRAPH + "/" + container, headers=h, params={"fields": "status_code"})
+        ).json()["status_code"],
+        {"FINISHED"},
+        {"ERROR", "EXPIRED"},
+    )
+    remote = check(
+        c.post(root + "/media_publish", headers=h, data={"creation_id": container})
+    ).json()["id"]
+    return "published", remote
+
+
+def facebook(c, a, p, m, t):
+    root = GRAPH + "/" + a["external"] + "/"
+
+    def post(edge, **data):
+        result = check(
+            c.post(root + edge, data=data, headers={"Authorization": "Bearer " + t})
+        ).json()
+        if result.get("success") is False or "error" in result:
+            raise ProviderError("Page rejected publication.")
+        return result
+
+    story = p["kind"] == "story"
+    if not m:
+        return "published", post("feed", message=p["caption"])["id"]
+    if not m["video"]:
+        if story:
+            photo = post("photos", published="false", url=signed(m["id"]))["id"]
+            return "submitted", post("photo_stories", photo_id=photo)["post_id"]
+        result = post("photos", url=signed(m["id"]), message=p["caption"])
+        return "published", result.get("post_id") or result["id"]
+    if p["kind"] == "video":
+        return "submitted", post(
+            "videos", file_url=signed(m["id"]), description=p["caption"]
+        )["id"]
+    edge = "video_stories" if story else "video_reels"
+    init = post(edge, upload_phase="start")
+    video = init["video_id"]
+    with path(m).open("rb") as f:
+        r = check(
+            c.post(
+                upload_url(init["upload_url"], "facebook.com"),
+                content=f,
+                headers={
+                    "Authorization": "OAuth " + t,
+                    "offset": "0",
+                    "file_size": str(m["size"]),
+                    "Content-Length": str(m["size"]),
+                    "Content-Type": "application/octet-stream",
+                },
+            )
+        )
+        if not r.json().get("success"):
+            raise ProviderError("Video transfer failed.")
+    params = {} if story else {"video_state": "PUBLISHED", "description": p["caption"]}
+    result = post(edge, upload_phase="finish", video_id=video, **params)
+    if not result.get("success") and not result.get("post_id"):
+        raise ProviderError("Page did not confirm submission.")
+    return "submitted", result.get("post_id", video)
+
+
+def linkedin(c, a, p, m, t):
+    root = "https://api.linkedin.com/rest/"
+    auth = {"Authorization": "Bearer " + t}
+    headers = {
+        **auth,
+        "LinkedIn-Version": LI_VERSION,
+        "X-Restli-Protocol-Version": "2.0.0",
+    }
+    owner = a["external"]
+
+    def post(edge, data):
+        return check(c.post(root + edge, json=data, headers=headers))
+
+    # LinkedIn commentary uses reserved characters for rich-text markup.
+    text = re.sub(r"([\\|{}@\[\]()<>#*_~])", r"\\\1", p["caption"])
+    payload = dict(
+        author=owner,
+        commentary=text,
+        visibility="PUBLIC",
+        distribution=dict(
+            feedDistribution="MAIN_FEED",
+            targetEntities=[],
+            thirdPartyDistributionChannels=[],
+        ),
+        lifecycleState="PUBLISHED",
+        isReshareDisabledByAuthor=False,
+    )
+    if m:
+        init = {"owner": owner}
+        if m["video"]:
+            init.update(
+                fileSizeBytes=m["size"], uploadCaptions=False, uploadThumbnail=False
+            )
+        kind = "video" if m["video"] else "image"
+        edge = kind + "s"
+        value = post(
+            edge + "?action=initializeUpload", {"initializeUploadRequest": init}
+        ).json()["value"]
+        urn = value[kind]
+        with path(m).open("rb") as f:
+            if m["video"]:
+                parts = []
+                for step in value["uploadInstructions"]:
+                    f.seek(step["firstByte"])
+                    content = f.read(step["lastByte"] - step["firstByte"] + 1)
+                    r = check(
+                        c.put(
+                            upload_url(step["uploadUrl"], "linkedin.com"),
+                            headers={"Content-Type": "application/octet-stream"},
+                            content=content,
+                        )
+                    )
+                    parts.append(r.headers["etag"].strip('"'))
+                post(
+                    "videos?action=finalizeUpload",
+                    {
+                        "finalizeUploadRequest": dict(
+                            video=urn,
+                            uploadToken=value.get("uploadToken", ""),
+                            uploadedPartIds=parts,
+                        )
+                    },
+                )
+                poll(
+                    lambda: check(
+                        c.get(root + "videos/" + quote(urn, safe=""), headers=headers)
+                    ).json()["status"],
+                    {"AVAILABLE"},
+                    {"PROCESSING_FAILED"},
+                )
+            else:
+                check(
+                    c.put(
+                        upload_url(value["uploadUrl"], "linkedin.com"),
+                        headers={**auth, "Content-Type": "image/jpeg"},
+                        content=f.read(),
+                    )
+                )
+        payload["content"] = {"media": {"id": urn, "title": p["title"]}}
+    result = post("posts", payload)
+    return "published", result.headers["x-restli-id"]
+
+
+def youtube(c, a, p, m, t):
+    h = {"Authorization": "Bearer " + t}
+    metadata = dict(
+        snippet=dict(title=p["title"], description=p["caption"], categoryId="22"),
+        status=dict(
+            privacyStatus=p["privacy"], selfDeclaredMadeForKids=bool(p["kids"])
+        ),
+    )
+    result = check(
+        c.post(
+            "https://www.googleapis.com/upload/youtube/v3/videos",
+            params={"uploadType": "resumable", "part": "snippet,status"},
+            headers={
+                **h,
+                "X-Upload-Content-Type": "video/mp4",
+                "X-Upload-Content-Length": str(m["size"]),
+            },
+            json=metadata,
+        )
+    )
+    with path(m).open("rb") as f:
+        r = check(
+            c.put(
+                upload_url(result.headers["location"], "googleapis.com"),
+                content=f,
+                headers={
+                    **h,
+                    "Content-Type": "video/mp4",
+                    "Content-Length": str(m["size"]),
+                },
+            )
+        )
+    return "submitted", r.json()["id"]
+
+
+def x(c, a, p, m, t):
+    root = "https://api.x.com/2/"
+    h = {"Authorization": "Bearer " + t}
+    body = {}
+    if p["caption"]:
+        body["text"] = p["caption"]
+    if m:
+        url = root + "media/upload"
+        init = dict(
+            media_category="tweet_video" if m["video"] else "tweet_image",
+            media_type="video/mp4" if m["video"] else "image/jpeg",
+            total_bytes=m["size"],
+        )
+        ident = str(
+            check(c.post(url + "/initialize", headers=h, json=init)).json()["data"][
+                "id"
+            ]
+        )
+        with path(m).open("rb") as f:
+            index = 0
+            while chunk := f.read(3 * 1024**2):
+                check(
+                    c.post(
+                        url + "/" + ident + "/append",
+                        headers=h,
+                        json=dict(
+                            media=base64.b64encode(chunk).decode(), segment_index=index
+                        ),
+                    )
+                )
+                index += 1
+        final = check(
+            c.post(url + "/" + ident + "/finalize", headers=h, json={})
+        ).json()["data"]
+        if final.get("processing_info"):
+            poll(
+                lambda: check(
+                    c.get(
+                        url, params={"media_id": ident, "command": "STATUS"}, headers=h
+                    )
+                ).json()["data"]["processing_info"]["state"],
+                {"succeeded"},
+                {"failed"},
+            )
+        body["media"] = {"media_ids": [ident]}
+    return "published", check(c.post(root + "tweets", headers=h, json=body)).json()[
+        "data"
+    ]["id"]
+
+
+def publish(client, account, post, media):
+    adapter = {
+        "youtube": youtube,
+        "linkedin": linkedin,
+        "facebook": facebook,
+        "instagram": instagram,
+        "x": x,
+    }[account["network"]]
+    return adapter(client, account, post, media, bearer(client, account))

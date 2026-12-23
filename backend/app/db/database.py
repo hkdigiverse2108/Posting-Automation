@@ -1,0 +1,71 @@
+import json
+import sqlite3
+from contextlib import contextmanager
+
+from app.core.config import ADMIN_EMAIL, ADMIN_PASSWORD, DB_PATH, MODULES
+from app.core.security import hp
+from app.db.library import install
+from app.db.search import prepare
+
+
+@contextmanager
+def db(write=False):
+    c = sqlite3.connect(DB_PATH, timeout=15)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys=ON")
+    c.create_function("fold", 1, lambda s: (s or "").casefold(), deterministic=True)
+    try:
+        with c:
+            c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield c
+    finally:
+        c.close()
+
+
+def q(sql, *args):
+    with db(not sql.strip().upper().startswith("SELECT")) as c:
+        cur = c.execute(sql, args)
+        return [dict(r) for r in cur.fetchall()], cur.lastrowid
+
+
+def init_db():
+    with sqlite3.connect(DB_PATH) as c:
+        c.execute("PRAGMA journal_mode=WAL")
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,email TEXT UNIQUE,title TEXT,password TEXT,role TEXT,modules TEXT);
+        CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER,title TEXT,date TEXT,time TEXT,done INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS companies(id INTEGER PRIMARY KEY,name TEXT COLLATE NOCASE NOT NULL UNIQUE);
+        CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,company INTEGER NOT NULL REFERENCES companies(id),network TEXT,name TEXT,external TEXT,token TEXT,expires INTEGER,enabled INTEGER DEFAULT 1,sandbox INTEGER,UNIQUE(network,external));
+        CREATE TABLE IF NOT EXISTS flows(id TEXT PRIMARY KEY,owner INTEGER,expires INTEGER,payload TEXT);
+        CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,name TEXT,video INTEGER,size INTEGER,width INTEGER,height INTEGER,duration REAL,created INTEGER);
+        CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER,title TEXT,caption TEXT,kind TEXT,media TEXT REFERENCES media(id),due INTEGER,privacy TEXT,kids INTEGER,revision INTEGER DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY AUTOINCREMENT,post INTEGER REFERENCES posts(id) ON DELETE CASCADE,account INTEGER REFERENCES accounts(id),status TEXT,error TEXT DEFAULT '',remote TEXT DEFAULT '',updated INTEGER, UNIQUE(post,account));
+        CREATE INDEX IF NOT EXISTS by_due ON posts(due,id);
+        CREATE INDEX IF NOT EXISTS by_media ON posts(media);
+        CREATE INDEX IF NOT EXISTS by_state ON deliveries(status,post);
+        CREATE INDEX IF NOT EXISTS by_account ON deliveries(account,status);
+        CREATE INDEX IF NOT EXISTS by_company ON accounts(company);
+        CREATE INDEX IF NOT EXISTS by_created ON media(created DESC);
+        """)
+    c.close()
+    with db(True) as c:
+        install(c)
+        prepare(c)
+        if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
+            if len(ADMIN_PASSWORD) < 12 or "@" not in ADMIN_EMAIL:
+                raise RuntimeError("Set initial admin credentials with configure.py")
+            c.execute(
+                "INSERT INTO users(name,email,title,password,role,modules) VALUES(?,?,?,?,?,?)",
+                (
+                    "Admin",
+                    ADMIN_EMAIL,
+                    "Owner",
+                    hp(ADMIN_PASSWORD),
+                    "admin",
+                    json.dumps(sorted(MODULES)),
+                ),
+            )
+        c.execute(
+            "UPDATE users SET modules=? WHERE role='admin'",
+            (json.dumps(sorted(MODULES)),),
+        )

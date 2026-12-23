@@ -1,0 +1,287 @@
+:root {
+  --ink: #1c1b1a;
+  --bg: #eeebe4;
+  --card: #faf9f5;
+  --yellow: #fcd06b;
+  --taupe: #b5a38d;
+  --mute: #716d65;
+  --line: #e4e0d8;
+  --soft: #eeebe4;
+  --white: #fffefa;
+  --shadow: 0 4px 20px #44381708;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    14px/1.45 "Cabin Variable",
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: linear-gradient(160deg, #f2f0eb 35%, var(--bg) 75%, #f3e8ca) fixed;
+  min-height: 100vh;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: clamp(25px, 2.25vw, 36px);
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+}
+h2 {
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+small {
+  display: block;
+  font-size: 12px;
+  color: var(--mute);
+  font-weight: 450;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+}
+button {
+  cursor: pointer;
+  background: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  padding: 9px 14px;
+  line-height: 1.3;
+  font-weight: 600;
+  transition:
+    background-color 0.15s,
+    box-shadow 0.15s;
+}
+button:hover:not(:disabled) {
+  filter: brightness(0.966);
+}
+button:active {
+  transform: scale(0.985);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button svg,
+.inline svg,
+.row svg,
+.link svg,
+small svg {
+  flex-shrink: 0;
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.85;
+}
+button.icon {
+  padding: 6px;
+  background: none;
+  border-radius: 9px;
+}
+button.icon:hover,
+.link:hover {
+  background: #1c1b1a0b;
+}
+button.link {
+  padding: 4px 6px;
+  background: transparent;
+  font-size: 13px;
+}
+button.link svg {
+  width: 15px;
+}
+button.outline,
+.search {
+  border: 1px solid #dcd8cf;
+  background: var(--white);
+}
+button.primary {
+  background: var(--yellow);
+  border-color: #edbf57;
+  color: #231d0f;
+  box-shadow: 0 2px 3px #7353100d;
+}
+button.dark,
+.chip.on,
+.nav.on.nav {
+  background: var(--ink);
+  color: white;
+}
+button.danger,
+.err {
+  color: #a62d1e;
+}
+.danger {
+  background: #ffe9e2;
+}
+.err {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+input:not([type="checkbox"], [type="file"]),
+textarea,
+select {
+  border-radius: 11px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d9d6cf;
+  background: white;
+  font-weight: 400;
+}
+input[type="checkbox"] {
+  accent-color: var(--ink);
+  height: 16px;
+  width: 16px;
+}
+textarea {
+  resize: vertical;
+  min-height: 80px;
+}
+label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+label.row {
+  display: flex;
+  font-weight: 450;
+}
+:focus-visible {
+  outline: 2px solid #926715;
+  outline-offset: 2px;
+}
+hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  margin: 0;
+}
+.row,
+.head,
+.bar,
+.inline,
+.search,
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.row,
+.head,
+.bar,
+.foot {
+  flex-wrap: wrap;
+}
+.bar,
+.head {
+  justify-content: space-between;
+}
+.head {
+  margin-bottom: 12px;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.truncate {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.stack {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pad {
+  padding: 22px;
+}
+.search {
+  border-radius: 11px;
+  padding: 0 10px;
+  gap: 7px;
+  min-width: 0;
+  height: 40px;
+  color: var(--mute);
+}
+.search input:not([type="checkbox"]) {
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+}
+.search:focus-within {
+  box-shadow: 0 0 0 2px #edbf57;
+}
+.search > svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+kbd {
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font: 11px "Cabin Variable";
+  background: #faf9f5;
+}
+.net {
+  width: 21px;
+  height: 21px;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  color: white;
+  flex: none;
+}
+.net svg {
+  width: 63%;
+  height: 63%;
+}
+.instagram svg {
+  width: 77%;
+  height: 77%;
+}
+.instagram {
+  background: linear-gradient(35deg, #ffb040, #ef285d 46%, #813bdd);
+}
+.facebook {
+  background: #1877f2;
+}
+.linkedin {
+  background: #0a66c2;
+}
+.youtube {
+  background: #f12424;
+}
+.x {
+  background: #191919;
+}
+.mobile,
+.tinycount {
+  display: none;
+}

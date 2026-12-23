@@ -1,0 +1,179 @@
+import { useEffect, useState } from "react";
+import { Menu } from "lucide-react";
+import Sidebar, { Page, pages } from "../components/layout/Sidebar";
+import Login from "../pages/Login";
+import Dashboard from "../pages/Dashboard";
+import SubAdmins from "../pages/SubAdmins";
+import CalendarPage from "../pages/CalendarPage";
+import Tasks from "../pages/Tasks";
+import MediaPage from "../pages/MediaPage";
+import Accounts from "../modules/social/Accounts";
+import { useAuth } from "../context/AuthContext";
+import { api } from "../services/api";
+import { Hub, Brand } from "../modules/social/ui";
+import type { Workspace } from "../types";
+
+export default function AppRoutes() {
+  const { user, setUser } = useAuth();
+  return user ? <WorkspacePage key={user.id} /> : <Login onLogin={setUser} />;
+}
+function WorkspacePage() {
+  const { user } = useAuth();
+  const owner = user!.role === "admin",
+    edit = user!.modules.includes("publish"),
+    canView = edit || user!.modules.includes("calendar");
+  const allowed = (Object.keys(pages) as Page[]).filter((k) =>
+    k === "team"
+      ? owner
+      : k === "dashboard"
+        ? user!.modules.includes(k)
+        : canView,
+  );
+  const [target, jump] = useState<number>();
+  const [page, go] = useState<Page | undefined>(allowed[0]),
+    [scope, setScope] = useState({ company: 0, account: 0 }),
+    [w, set] = useState<Workspace>({
+      companies: [],
+      accounts: [],
+      live: false,
+      limit: 250,
+      ready: [],
+      callback: "",
+    });
+  const [ready, loaded] = useState(!canView),
+    [drawer, open] = useState(false),
+    [account, manage] = useState<number | null>(null),
+    [inviteMode, setInviteMode] = useState(false),
+    [notice, notify] = useState(""),
+    [pick, choose] = useState(""),
+    [error, err] = useState("");
+  const reload = () =>
+    api<Workspace>("/workspace")
+      .then((data) => {
+        set(data);
+        setScope((prev) =>
+          (prev.company &&
+            !data.companies.some((g) => g.id === prev.company)) ||
+          (prev.account && !data.accounts.some((a) => a.id === prev.account))
+            ? { company: 0, account: 0 }
+            : prev,
+        );
+        loaded(true);
+        err("");
+      })
+      .catch((e) => err(e.message));
+  useEffect(() => {
+    if (canView) reload();
+    const query = new URLSearchParams(location.search);
+    if (query.get("select")) {
+      choose(query.get("select")!);
+      manage(0);
+    }
+    if (query.get("connection"))
+      notify(
+        "Connection unsuccessful. Check permissions, app configuration and available accounts.",
+      );
+    if (location.search) history.replaceState(null, "", location.pathname);
+  }, []);
+  useEffect(() => {
+    if (notice) {
+      const id = setTimeout(() => notify(""), 4600);
+      return () => clearTimeout(id);
+    }
+  }, [notice]);
+  const change = (p: Page) => {
+    if (p !== "calendar") jump(undefined);
+    go(p);
+    open(false);
+  };
+  return (
+    <Hub.Provider
+      value={{
+        w,
+        edit,
+        owner,
+        notify,
+        reload,
+        manage: (i = 0, invite = false) => {
+          open(false);
+          setInviteMode(invite);
+          manage(i);
+        },
+      }}
+    >
+      <div className={"shell " + (drawer ? "drawer" : "")}>
+        {drawer && (
+          <button
+            className="scrim"
+            aria-label="Dismiss navigation"
+            onClick={() => open(false)}
+          />
+        )}
+        <Sidebar
+          {...{ page, allowed, scope, setScope, change }}
+          close={() => open(false)}
+        />
+        <main>
+          <div className="mobile bar mobilebar">
+            <button
+              className="icon"
+              aria-label="Open menu"
+              onClick={() => open(true)}
+            >
+              <Menu />
+            </button>
+            <Brand />
+          </div>
+          {error && (
+            <p className="err">
+              {error} <button onClick={reload}>Retry</button>
+            </p>
+          )}
+          {ready && (
+            <div className="page" key={page}>
+              {page === "calendar" && (
+                <CalendarPage
+                  initial={target}
+                  scope={scope}
+                  clear={() => setScope({ company: 0, account: 0 })}
+                />
+              )}
+              {page === "media" && (
+                <MediaPage
+                  scope={scope}
+                  setScope={setScope}
+                  jump={(due) => {
+                    setScope({ company: 0, account: 0 });
+                    jump(due);
+                    change("calendar");
+                    window.scrollTo(0, 0);
+                  }}
+                />
+              )}
+              {page === "dashboard" && <Dashboard />}
+              {page === "team" && <SubAdmins />}
+              {!page && <p>Ask an administrator for module access.</p>}
+            </div>
+          )}
+        </main>
+      </div>
+      {account !== null && (
+        <Accounts
+          initial={account}
+          invite={inviteMode}
+          pick={pick}
+          close={() => {
+            manage(null);
+            setInviteMode(false);
+            choose("");
+          }}
+        />
+      )}
+      {notice && (
+        <div className="toast" role="status">
+          {notice}
+        </div>
+      )}
+    </Hub.Provider>
+  );
+}

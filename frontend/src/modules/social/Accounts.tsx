@@ -1,0 +1,188 @@
+import { useState, useEffect } from "react";
+import { Plus, Pencil, Check, Trash2, ArrowUpRight, Copy } from "lucide-react";
+import { Net, Modal, networks, platforms, useJob, useHub } from "./ui";
+import { api } from "../../services/api";
+import type { Network, Account, Company } from "../../types";
+
+export default function Accounts({
+  initial,
+  invite = false,
+  close,
+  pick,
+}: {
+  initial: number;
+  invite?: boolean;
+  close: () => void;
+  pick: string;
+}) {
+  const { w, reload, notify } = useHub();
+  const [group, setGroup] = useState(initial || w.companies[0]?.id || 0),
+    [network, choose] = useState<Network>("instagram"),
+    [editing, setEdit] = useState<Account>(),
+    [renaming, rename] = useState<Company>(),
+    [creating, create] = useState(!group),
+    [name, label] = useState(""),
+    [company, companyName] = useState(""),
+    [org, setOrg] = useState(""),
+    [generatedUrl, setGeneratedUrl] = useState(""),
+    [selection, select] = useState<{ network: Network; items: string[][] }>(),
+    [ids, setIds] = useState<string[]>([]);
+  const { run, error, err, busy } = useJob();
+  useEffect(() => {
+    if (pick)
+      api("/selection/" + pick)
+        .then(select)
+        .catch((e) => err(e.message));
+  }, []);
+  const current = w.companies.find((g) => g.id === group);
+  const list = w.accounts.filter((a) => a.company === group);
+  const done = () => {
+    reload();
+    notify("Accounts updated");
+    close();
+  };
+  if (pick)
+    return (
+      <Modal close={close} title="Choose accounts">
+        <div className="stack pad">
+          {selection?.items.map(([id, n]) => (
+            <label key={id} className="row">
+              <input
+                type="checkbox"
+                checked={ids.includes(id)}
+                onChange={() =>
+                  setIds(
+                    ids.includes(id)
+                      ? ids.filter((k) => k !== id)
+                      : [...ids, id],
+                  )
+                }
+              />
+              <Net n={selection.network} />
+              {n}
+              <small>{id}</small>
+            </label>
+          ))}
+          <small>
+            Existing accounts are reconnected in their original company.
+          </small>
+          {error && <p className="err">{error}</p>}
+          <button
+            className="dark"
+            disabled={!ids.length || busy}
+            onClick={() =>
+              run(async () => {
+                await api("/selection/" + pick, "POST", ids);
+                done();
+              })
+            }
+          >
+            Connect selected
+          </button>
+        </div>
+      </Modal>
+    );
+  return (
+    <Modal close={close} title={invite ? "Generate Connection URI" : "Add Channel"}>
+      <div className="stack pad">
+        {error && (
+          <p className="err" role="alert">
+            {error}
+          </p>
+        )}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
+            gap: "10px",
+          }}
+        >
+          {networks.map((n) => (
+            <button
+              type="button"
+              key={n}
+              aria-label={platforms[n]}
+              disabled={busy || (w.live && !w.ready.includes(n))}
+              onClick={() => {
+                choose(n);
+                setGeneratedUrl("");
+                if (!w.live) {
+                  err("Enable LIVE_PUBLISH=1 and provider credentials in backend/.env");
+                  return;
+                }
+                if (w.ready.includes(n)) {
+                  run(async () => {
+                    const result = await api("/connect", "POST", {
+                      company: group,
+                      network: n,
+                      name: "",
+                      org: "",
+                    });
+                    if (result.url) {
+                      if (invite) {
+                        try {
+                          await navigator.clipboard?.writeText(result.url);
+                          notify("Invite link copied to clipboard, link will be available for 10 minutes");
+                          close();
+                        } catch {
+                          setGeneratedUrl(result.url);
+                          notify("Connection URI generated — copy it below");
+                        }
+                        return;
+                      }
+                      location.assign(result.url);
+                    }
+                  });
+                }
+              }}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "10px",
+                height: "100px",
+                padding: "10px",
+                borderRadius: "10px",
+                border: "1px solid var(--line, #e2ddd5)",
+                background: "var(--soft, #f8f6f2)",
+                cursor: "pointer",
+                fontSize: "13px",
+                fontWeight: 500,
+              }}
+            >
+              <Net n={n} />
+              <span>{platforms[n]}</span>
+            </button>
+          ))}
+        </div>
+        {generatedUrl && (
+          <div className="notice" style={{ wordBreak: "break-all" }}>
+            <div
+              className="row"
+              style={{
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "6px",
+              }}
+            >
+              <strong>Connection URI (valid 10 min)</strong>
+              <button
+                type="button"
+                className="icon"
+                aria-label="Copy URI"
+                onClick={async () => {
+                  await navigator.clipboard?.writeText(generatedUrl);
+                  notify("Connection URI copied to clipboard");
+                }}
+              >
+                <Copy />
+              </button>
+            </div>
+            <code>{generatedUrl}</code>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}

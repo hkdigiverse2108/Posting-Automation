@@ -1,0 +1,230 @@
+import secrets
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+
+from app.api.deps import admin, reader
+from app.core.config import LIVE, MAX_MB, NETWORKS
+from app.db.database import db, q
+from app.social import now, seal, unseal
+from app.social.oauth import CALLBACK, discover, keys, start
+
+router = APIRouter()
+
+
+class Name(BaseModel):
+    name: str = Field(min_length=1, max_length=80, pattern=r"\S")
+
+
+class Connection(BaseModel):
+    network: str
+    company: int
+    org: str = Field(default="", pattern=r"^[0-9]{0,25}$")
+    name: str = Field(default="", max_length=80)
+
+
+class Update(Name):
+    company: int
+    enabled: bool
+
+
+@router.get("/workspace")
+def workspace(u=Depends(reader)):
+    return dict(
+        companies=q("SELECT * FROM companies ORDER BY name")[0],
+        accounts=q(
+            """SELECT id,name,network,company,enabled,sandbox,expires FROM accounts ORDER BY name"""
+        )[0],
+        ready=[n for n in NETWORKS if all(keys(n))],
+        live=LIVE,
+        limit=MAX_MB,
+        callback=CALLBACK,
+    )
+
+
+@router.post("/companies")
+def add(b: Name, u=Depends(admin)):
+    rows = q(
+        "INSERT OR IGNORE INTO companies(name) VALUES(?) RETURNING id", b.name.strip()
+    )[0]
+    if not rows:
+        raise HTTPException(409, "Company already exists")
+    return rows[0]
+
+
+@router.put("/companies/{i}")
+def rename(i: int, b: Name, u=Depends(admin)):
+    if not q(
+        "UPDATE OR IGNORE companies SET name=? WHERE id=? RETURNING id",
+        b.name.strip(),
+        i,
+    )[0]:
+        raise HTTPException(409, "Company missing or duplicate name")
+
+
+@router.delete("/companies/{i}")
+def remove(i: int, u=Depends(admin)):
+    if not q(
+        "DELETE FROM companies WHERE id=? AND NOT EXISTS(SELECT 1 FROM accounts WHERE company=?) AND NOT EXISTS(SELECT 1 FROM media_info WHERE company=?) RETURNING id",
+        i,
+        i,
+        i,
+    )[0]:
+        raise HTTPException(
+            409, "Move all accounts and filed media out of this company first."
+        )
+
+
+@router.put("/accounts/{i}")
+def update(i: int, b: Update, u=Depends(admin)):
+    with db(True) as c:
+        if (
+            b.enabled
+            and not c.execute(
+                "SELECT 1 FROM accounts WHERE id=? AND (sandbox OR token IS NOT NULL)",
+                (i,),
+            ).fetchone()
+        ):
+            raise HTTPException(409, "Reconnect from the platform first.")
+        if not c.execute("SELECT 1 FROM companies WHERE id=?", (b.company,)).fetchone():
+            raise HTTPException(404, "Choose a company")
+        if (
+            not b.enabled
+            and c.execute(
+                "SELECT 1 FROM deliveries WHERE account=? AND status IN ('scheduled','publishing')",
+                (i,),
+            ).fetchone()
+        ):
+            raise HTTPException(
+                409, "Cancel pending deliveries or wait for them to finish first."
+            )
+        c.execute(
+            "UPDATE accounts SET name=?,company=?,enabled=?,token=CASE WHEN ? THEN token ELSE NULL END WHERE id=?",
+            (b.name.strip(), b.company, b.enabled, b.enabled, i),
+        )
+
+
+@router.delete("/accounts/{i}")
+def delete_account(i: int, u=Depends(admin)):
+    with db(True) as c:
+        if c.execute(
+            "SELECT 1 FROM deliveries WHERE account=? AND status IN ('scheduled','publishing')",
+            (i,),
+        ).fetchone():
+            raise HTTPException(
+                409, "Cancel pending deliveries or wait for them to finish first."
+            )
+        c.execute("DELETE FROM deliveries WHERE account=?", (i,))
+        c.execute("DELETE FROM accounts WHERE id=?", (i,))
+
+
+class Regroup(BaseModel):
+    previous: int
+    company: int
+
+
+@router.put("/accounts/{i}/company")
+def regroup(i: int, b: Regroup, u=Depends(admin)):
+    with db(True) as c:
+        if not c.execute("SELECT 1 FROM companies WHERE id=?", (b.company,)).fetchone():
+            raise HTTPException(404, "Company missing. Refresh and try again.")
+        if not c.execute(
+            "UPDATE accounts SET company=? WHERE id=? AND company=?",
+            (b.company, i, b.previous),
+        ).rowcount:
+            raise HTTPException(409, "Account changed. Refresh and try again.")
+
+
+@router.post("/connect")
+def connect(b: Connection, u=Depends(admin)):
+    if (
+        b.network not in NETWORKS
+        or not q("SELECT 1 FROM companies WHERE id=?", b.company)[0]
+    ):
+        raise HTTPException(400, "Choose a company and platform")
+    if not LIVE:
+        if not b.name.strip():
+            raise HTTPException(400, "Enter an account name")
+        q(
+            "INSERT INTO accounts(company,network,name,external,sandbox) VALUES(?,?,?,?,1)",
+            b.company,
+            b.network,
+            b.name.strip(),
+            secrets.token_hex(16),
+        )
+        return {}
+    if not all(keys(b.network)):
+        raise HTTPException(400, "Configure this provider in backend/.env first")
+    return {"url": start(b.network, b.org, b.company, u["id"])}
+
+
+@router.get("/connect/callback")
+def callback(state: str = "", code: str = ""):
+    row = q(
+        "DELETE FROM flows WHERE id=? AND expires>=? RETURNING owner,payload",
+        state,
+        now(),
+    )[0]
+    if not row or not code:
+        return RedirectResponse("/?connection=cancelled")
+    flow = unseal(row[0]["payload"])
+    if "verifier" not in flow or not LIVE:
+        return RedirectResponse("/?connection=expired")
+    try:
+        with httpx.Client(timeout=25) as client:
+            items = list(discover(client, flow, code))
+    except Exception:
+        return RedirectResponse("/?connection=failed")
+    if not items:
+        return RedirectResponse("/?connection=empty")
+    key = secrets.token_urlsafe(32)
+    q(
+        "INSERT INTO flows VALUES(?,?,?,?)",
+        key,
+        row[0]["owner"],
+        now() + 600,
+        seal(dict(items=items, network=flow["n"], company=flow["company"])),
+    )
+    return RedirectResponse("/?select=" + key)
+
+
+def selection(c, key, u):
+    row = c.execute(
+        "SELECT payload FROM flows WHERE id=? AND owner=? AND expires>=?",
+        (key, u["id"], now()),
+    ).fetchone()
+    data = unseal(row[0]) if row else {}
+    if not data.get("items") or not LIVE:
+        raise HTTPException(400, "Session expired. Connect again.")
+    return data
+
+
+@router.get("/selection/{key}")
+def options(key: str, u=Depends(admin)):
+    with db() as c:
+        data = selection(c, key, u)
+        return {**data, "items": [x[:2] for x in data["items"]]}
+
+
+@router.post("/selection/{key}")
+def confirm(key: str, ids: list[str], u=Depends(admin)):
+    with db(True) as c:
+        data = selection(c, key, u)
+        if (
+            not ids
+            or not c.execute(
+                "SELECT 1 FROM companies WHERE id=?", (data["company"],)
+            ).fetchone()
+        ):
+            raise HTTPException(400, "Select accounts or reconnect")
+        for ext, name, tok, exp in data["items"]:
+            if ext not in ids:
+                continue
+            c.execute(
+                """INSERT INTO accounts(company,network,name,external,token,expires,sandbox) VALUES(?,?,?,?,?,?,0)
+            ON CONFLICT(network,external) DO UPDATE SET token=excluded.token,expires=excluded.expires,enabled=1""",
+                (data["company"], data["network"], name, ext, seal(tok), exp),
+            )
+        c.execute("DELETE FROM flows WHERE id=?", (key,))

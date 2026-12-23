@@ -1,0 +1,142 @@
+import { useState, useEffect, type FormEvent } from "react";
+import Chips from "../common/Chips";
+import { api } from "../services/api";
+import { form } from "../common/form";
+import type { User } from "../types";
+
+export default function SubAdmins() {
+  const [role, setRole] = useState("sub");
+  const [list, setList] = useState<User[]>([]),
+    [open, setOpen] = useState(false),
+    [mods, setMods] = useState<string[]>(["calendar"]),
+    [err, setErr] = useState("");
+  const load = () =>
+    api<User[]>("/subadmins")
+      .then(setList)
+      .catch((x) => setErr((x as Error).message));
+  useEffect(() => {
+    load();
+  }, []);
+  const add = async (e: FormEvent<HTMLFormElement>) => {
+    try {
+      await api("/subadmins", "POST", { ...form(e), role, modules: mods });
+      setOpen(false);
+      setRole("sub");
+      setMods(["calendar"]);
+      setErr("");
+      load();
+    } catch (x) {
+      setErr((x as Error).message);
+    }
+  };
+  return (
+    <div className="card">
+      <div className="head">
+        <h2>Team access</h2>
+        <button className="dark" onClick={() => setOpen(true)}>
+          Add member
+        </button>
+      </div>
+      {err && !open && <p className="err">{err}</p>}
+      {!list.length && (
+        <p>
+          You are the only administrator. Add a team member to share access.
+        </p>
+      )}
+      {list.map((s) => (
+        <div className="item" key={s.id}>
+          <div>
+            <b>{s.name}</b>
+            <small>
+              {s.email} {s.title}
+            </small>
+          </div>
+          {s.role === "admin" ? (
+            <b>Administrator</b>
+          ) : (
+            <Chips
+              value={s.modules}
+              onChange={(m) =>
+                api("/subadmins/" + s.id, "PUT", { modules: m })
+                  .then(load)
+                  .catch((x) => setErr(x.message))
+              }
+            />
+          )}
+          <button
+            className="chip"
+            onClick={() =>
+              confirm(`Remove ${s.name}?`) &&
+              api("/subadmins/" + s.id, "DELETE")
+                .then(load)
+                .catch((x) => setErr(x.message))
+            }
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      {open && (
+        <div className="overlay">
+          <form className="modal" onSubmit={add}>
+            <h2>Add team member</h2>
+            <label>
+              Full name
+              <input name="name" required />
+            </label>
+            <label>
+              Role / designation
+              <input name="title" />
+            </label>
+            <label>
+              Login email
+              <input name="email" type="email" required />
+            </label>
+            <label>
+              Login password
+              <input
+                name="password"
+                type="password"
+                minLength={12}
+                required
+                placeholder="At least 12 characters"
+              />
+            </label>
+            <label>
+              Access level
+              <select value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="sub">Sub-admin</option>
+                <option value="admin">Administrator</option>
+              </select>
+            </label>
+            {role === "admin" ? (
+              <p className="notice">
+                Full control of accounts, team members and publishing for every
+                company.
+              </p>
+            ) : (
+              <>
+                <span>Allowed modules</span>
+                <Chips value={mods} onChange={setMods} />
+                <small>
+                  Schedule & upload includes calendar access to all companies.
+                </small>
+              </>
+            )}
+            {err && <p className="err">{err}</p>}
+            <div className="head">
+              <button
+                type="button"
+                className="chip"
+                onClick={() => setOpen(false)}
+              >
+                Cancel
+              </button>
+              <button className="dark">Create member</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,239 @@
+import json
+import subprocess
+import uuid
+from pathlib import Path
+from typing import Literal
+
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from PIL import Image, ImageOps
+
+from app.api.deps import editor, reader
+from app.core.config import MAX_MB, MEDIA, SECRET, SITE
+from app.db.database import db, q
+from app.db.library import Filing, browse, file_under, folders
+from app.social import now
+
+router = APIRouter()
+
+
+def path(m):
+    return MEDIA / (m["id"] + (".mp4" if m["video"] else ".jpg"))
+
+
+def thumb(i):
+    return MEDIA / (i + ".thumb.jpg")
+
+
+def signed(i):
+    ticket = jwt.encode({"asset": i, "exp": now() + 7200}, SECRET, algorithm="HS256")
+    return SITE + "/api/assets/" + i + "?ticket=" + ticket
+
+
+def fetch(i):
+    rows = q("SELECT * FROM media WHERE id=?", i)[0]
+    if not rows:
+        raise HTTPException(404, "Media missing")
+    return rows[0]
+
+
+@router.api_route("/assets/{i}", methods=["GET", "HEAD"])
+def asset(i: str, ticket: str):
+    try:
+        if jwt.decode(ticket, SECRET, algorithms=["HS256"])["asset"] != i:
+            raise ValueError
+    except (jwt.PyJWTError, KeyError, ValueError):
+        raise HTTPException(403, "Link expired")
+    return FileResponse(path(fetch(i)))
+
+
+@router.get("/media/{i}")
+def file(i: str, preview: bool = False, u=Depends(reader)):
+    m = fetch(i)
+    return FileResponse(thumb(i) if preview else path(m))
+
+
+def inspect_video(tmp, i):
+    def run(prog, *args):
+        return subprocess.run(
+            [
+                prog,
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-f",
+                "mov",
+                "-i",
+                str(tmp),
+                *args,
+            ],
+            timeout=40,
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    meta = json.loads(run("ffprobe", "-show_streams", "-show_format", "-of", "json"))
+    v = next(x for x in meta["streams"] if x["codec_type"] == "video")
+    w, h = v["width"], v["height"]
+    duration = float(meta["format"]["duration"])
+    if (
+        v["codec_name"] != "h264"
+        or any(
+            x["codec_type"] == "audio" and x["codec_name"] != "aac"
+            for x in meta["streams"]
+        )
+        or not (0 < duration <= 21600)
+        or max(w, h) > 4096
+    ):
+        raise HTTPException(
+            422, "Use MP4 with H.264 video, AAC audio and up to 4K resolution."
+        )
+    for side in v.get("side_data_list", []):
+        if side.get("rotation", 0) % 180:
+            w, h = h, w
+    run(
+        "ffmpeg",
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=400:400:force_original_aspect_ratio=decrease",
+        str(thumb(i)),
+    )
+    if not thumb(i).is_file():
+        raise ValueError
+    return w, h, duration
+
+
+@router.post("/media")
+def upload(
+    file: UploadFile,
+    company: int = Query(0, ge=0),
+    account: int = Query(0, ge=0),
+    title: str = Query("", max_length=150),
+    kind: Literal["", "image", "video", "story", "reel"] = "",
+    u=Depends(editor),
+):
+    i = uuid.uuid4().hex
+    tmp = MEDIA / (i + ".tmp")
+    name = Path(file.filename or "upload").name[:180]
+    video = name.lower().endswith(".mp4")
+    dest = path({"id": i, "video": video})
+    try:
+        with tmp.open("wb") as f:
+            while block := file.file.read(1024 * 1024):
+                f.write(block)
+                if f.tell() > MAX_MB * 1024**2:
+                    raise HTTPException(413, f"Upload limit is {MAX_MB} MB")
+        if video:
+            with tmp.open("rb") as raw:
+                if raw.read(12)[4:8] != b"ftyp":
+                    raise HTTPException(422, "Choose an MP4 video")
+            w, h, duration = inspect_video(tmp, i)
+            tmp.replace(dest)
+        else:
+            with Image.open(tmp, formats=["JPEG", "PNG", "WEBP"]) as img:
+                if img.width * img.height > 32000000:
+                    raise HTTPException(422, "Image exceeds 32 megapixels")
+                img = ImageOps.exif_transpose(img).convert("RGBA")
+                rgb = Image.new("RGB", img.size, "white")
+                rgb.paste(img, mask=img.getchannel("A"))
+                rgb.thumbnail((4096, 4096))
+                rgb.save(dest, quality=92)
+                w, h = rgb.size
+                rgb.thumbnail((400, 400))
+                rgb.save(thumb(i), quality=84)
+                duration = 0
+        with db(True) as c:
+            c.execute(
+                "INSERT INTO media VALUES(?,?,?,?,?,?,?,?)",
+                (i, name, video, dest.stat().st_size, w, h, duration, now()),
+            )
+            if company or account or title or kind:
+                file_under(
+                    c,
+                    i,
+                    video,
+                    Filing(company=company, account=account, title=title, kind=kind),
+                )
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        thumb(i).unlink(missing_ok=True)
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(
+            422,
+            "Could not read media. Use JPG, PNG, WebP or H.264 MP4. Check FFmpeg is installed.",
+        ) from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    return fetch(i)
+
+
+@router.get("/media")
+def library(search: str = "", offset: int = Query(0, ge=0), u=Depends(reader)):
+    return q(
+        "SELECT * FROM media WHERE instr(fold(name),?) ORDER BY created DESC,id LIMIT 40 OFFSET ?",
+        search.casefold(),
+        offset,
+    )[0]
+
+
+@router.delete("/media/{i}")
+def remove(i: str, u=Depends(editor)):
+    m = fetch(i)
+    with db(True) as c:
+        if c.execute("SELECT 1 FROM posts WHERE media=?", (i,)).fetchone():
+            raise HTTPException(409, "Media is used by a calendar post")
+        c.execute("DELETE FROM media WHERE id=?", (i,))
+    path(m).unlink(missing_ok=True)
+    thumb(i).unlink(missing_ok=True)
+
+
+@router.get("/library/folders")
+def folder_counts(u=Depends(reader)):
+    with db() as c:
+        return folders(c)
+
+
+@router.get("/library")
+def catalog(
+    search: str = Query("", max_length=200),
+    company: int = 0,
+    account: int = 0,
+    kind: str = "",
+    network: str = "",
+    unfiled: bool = False,
+    start: int = 0,
+    end: int = 32503680000,
+    order: Literal["recent", "oldest", "name"] = "recent",
+    offset: int = Query(0, ge=0),
+    limit: int = Query(24, ge=1, le=100),
+    u=Depends(reader),
+):
+    with db() as c:
+        return browse(
+            c,
+            search=search,
+            company=company,
+            account=account,
+            kind=kind,
+            network=network,
+            unfiled=unfiled,
+            start=start,
+            end=end,
+            order=order,
+            offset=offset,
+            limit=limit,
+        )
+
+
+@router.put("/media/{i}")
+def organise(i: str, b: Filing, u=Depends(editor)):
+    with db(True) as c:
+        m = c.execute("SELECT video FROM media WHERE id=?", (i,)).fetchone()
+        if not m:
+            raise HTTPException(404, "Media missing")
+        file_under(c, i, m["video"], b)
+    return {"revision": b.revision + 1}

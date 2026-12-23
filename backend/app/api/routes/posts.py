@@ -1,0 +1,320 @@
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.deps import editor, reader
+from app.core.config import LIVE
+from app.db.database import db
+from app.db.search import predicate
+from app.social import now
+
+router = APIRouter()
+
+
+class CustomDelivery(BaseModel):
+    due: int | None = Field(None, gt=0, lt=32503680000)
+    caption: str | None = Field(None, max_length=5000)
+
+
+class Post(BaseModel):
+    overrides: dict[int, CustomDelivery] = Field(default_factory=dict, max_length=50)
+    title: str = Field(min_length=1, max_length=100, pattern=r"\S")
+    caption: str = Field(default="", max_length=5000)
+    kind: Literal["image", "reel", "story", "video", "text"]
+    media: str | None = None
+    accounts: list[int] = Field(max_length=50)
+    due: int = Field(gt=0, lt=32503680000)
+    privacy: Literal["private", "unlisted", "public"] = "private"
+    kids: bool = False
+    action: Literal["draft", "schedule", "now"]
+    revision: int = 0
+
+
+def require(ok, msg):
+    if not ok:
+        raise HTTPException(422, msg)
+
+
+def validate(b, m, a):
+    network = a["network"]
+    require(
+        a["enabled"] and bool(a["sandbox"]) != LIVE and (a["sandbox"] or a["token"]),
+        "Reconnect or remove inactive accounts.",
+    )
+    require(
+        b.kind != "story" or network in ("instagram", "facebook"),
+        "Stories require Instagram or Facebook.",
+    )
+    require(
+        network != "youtube" or b.kind in ("video", "reel"), "YouTube requires a video."
+    )
+    require(
+        network != "instagram" or b.kind != "text",
+        "Instagram requires a photo or video.",
+    )
+    if b.kind != "story":
+        limit = {"instagram": 2200, "linkedin": 3000, "x": 280}.get(network, 5000)
+        require(
+            len(b.caption) <= limit, f"{network} accepts up to {limit} characters here."
+        )
+        if network == "youtube":
+            require(
+                len(b.caption.encode()) <= 5000
+                and not set("<>") & set(b.caption + b.title),
+                "YouTube requires up to 5000 bytes and no angle brackets.",
+            )
+    if m and not m["video"]:
+        require(
+            m["size"] <= ({"instagram": 8, "x": 5}.get(network, 20)) * 1024**2,
+            "Image too large for this destination.",
+        )
+        if network == "instagram" and b.kind != "story":
+            require(
+                0.8 <= m["width"] / m["height"] <= 1.912,
+                "Instagram feed photos need a 4:5 to 1.91:1 ratio.",
+            )
+    if m and m["video"]:
+        if b.kind == "story":
+            require(m["duration"] <= 60, "Use a story of 60 seconds or less.")
+        if network == "x":
+            require(m["duration"] <= 140, "Use a video up to 140 seconds for X.")
+        if network == "instagram":
+            require(3 <= m["duration"] <= 900, "Use a 3 to 900 second Instagram video.")
+        if network == "facebook" and b.kind == "reel":
+            require(
+                4 <= m["duration"] <= 60
+                and m["width"] >= 540
+                and abs(m["width"] / m["height"] - 9 / 16) < 0.01,
+                "Use a 9:16 Facebook reel, at least 540 × 960 and 4–60 seconds.",
+            )
+
+
+def editable(c, i, revision):
+    post = c.execute("SELECT * FROM posts WHERE id=?", (i,)).fetchone()
+    if not post:
+        raise HTTPException(404, "Post missing")
+    if (
+        post["revision"] != revision
+        or c.execute(
+            "SELECT 1 FROM deliveries WHERE post=? AND status NOT IN ('draft','scheduled')",
+            (i,),
+        ).fetchone()
+    ):
+        raise HTTPException(
+            409, "Post has changed or publishing has started. Reload and try again."
+        )
+
+
+def save(b, u, i=None):
+    with db(True) as c:
+        if i is not None:
+            editable(c, i, b.revision)
+        draft = b.action == "draft"
+        due = now() if b.action == "now" else b.due
+        require(
+            set(b.overrides).issubset(b.accounts),
+            "Custom settings require a selected account.",
+        )
+        require(draft or b.accounts, "Choose at least one destination.")
+        m = c.execute("SELECT * FROM media WHERE id=?", (b.media,)).fetchone()
+        require(not b.media or m, "Media missing")
+        if b.kind == "text":
+            require(not m, "Text posts cannot have media.")
+        elif m:
+            require(
+                b.kind == "story" or bool(m["video"]) == (b.kind != "image"),
+                "Select matching media.",
+            )
+        else:
+            require(draft, "Upload a file before scheduling.")
+        # Equal times and captions share one calendar card. Validate every target before writing.
+        batches = {}
+        if not b.accounts:
+            batches[(due, b.caption)] = []
+        for account in dict.fromkeys(b.accounts):
+            a = c.execute("SELECT * FROM accounts WHERE id=?", (account,)).fetchone()
+            require(a, "Account missing")
+            override = b.overrides.get(account, CustomDelivery())
+            require(
+                b.action != "now" or override.due is None,
+                "Clear custom times before posting now.",
+            )
+            when = override.due or due
+            caption = b.caption if override.caption is None else override.caption
+            require(
+                b.action != "schedule" or when > now(),
+                f"{a['name']} needs a future date and time.",
+            )
+            require(
+                draft or b.kind != "text" or caption.strip(),
+                f"Write post text for {a['name']}.",
+            )
+            validate(b.model_copy(update={"caption": caption, "due": when}), m, a)
+            batches.setdefault((when, caption), []).append(account)
+        ids = []
+        for (when, caption), destinations in sorted(
+            batches.items(), key=lambda item: item[0][0]
+        ):
+            data = (b.title.strip(), caption, b.kind, b.media, when, b.privacy, b.kids)
+            if i is not None and not ids:
+                post_id = i
+                c.execute(
+                    "UPDATE posts SET title=?,caption=?,kind=?,media=?,due=?,privacy=?,kids=?,revision=revision+1 WHERE id=?",
+                    (*data, i),
+                )
+                c.execute("DELETE FROM deliveries WHERE post=?", (i,))
+            else:
+                post_id = c.execute(
+                    "INSERT INTO posts(title,caption,kind,media,due,privacy,kids,owner) VALUES(?,?,?,?,?,?,?,?)",
+                    (*data, u["id"]),
+                ).lastrowid
+            ids.append(post_id)
+            c.executemany(
+                "INSERT INTO deliveries(post,account,status,updated) VALUES(?,?,?,?)",
+                [
+                    (post_id, a, "draft" if draft else "scheduled", now())
+                    for a in destinations
+                ],
+            )
+        return {"id": ids[0], "ids": ids, "due": min(batches)[0]}
+
+
+class Move(BaseModel):
+    due: int = Field(gt=0, lt=32503680000)
+    revision: int
+
+
+@router.put("/posts/{i}/move")
+def move(i: int, b: Move, u=Depends(editor)):
+    with db(True) as c:
+        editable(c, i, b.revision)
+        scheduled = c.execute(
+            "SELECT 1 FROM deliveries WHERE post=? AND status='scheduled'", (i,)
+        ).fetchone()
+        require(not scheduled or b.due > now(), "Choose a future date and time.")
+        c.execute("UPDATE posts SET due=?,revision=revision+1 WHERE id=?", (b.due, i))
+    return {"due": b.due}
+
+
+@router.post("/posts")
+def create(b: Post, u=Depends(editor)):
+    return save(b, u)
+
+
+@router.put("/posts/{i}")
+def update(i: int, b: Post, u=Depends(editor)):
+    return save(b, u, i)
+
+
+@router.delete("/posts/{i}")
+def delete(i: int, revision: int, u=Depends(editor)):
+    with db(True) as c:
+        editable(c, i, revision)
+        c.execute("DELETE FROM posts WHERE id=?", (i,))
+
+
+@router.post("/deliveries/{i}/retry")
+def retry(i: int, u=Depends(editor)):
+    with db(True) as c:
+        row = c.execute(
+            """SELECT p.*,a.*,p.id pid,a.id aid FROM deliveries d JOIN posts p ON p.id=d.post JOIN accounts a ON a.id=d.account
+         WHERE d.id=? AND d.status IN ('failed','review')""",
+            (i,),
+        ).fetchone()
+        if (
+            not row
+            or not row["enabled"]
+            or bool(row["sandbox"]) == LIVE
+            or not (row["sandbox"] or row["token"])
+        ):
+            raise HTTPException(409, "Check delivery state and reconnect the account.")
+        c.execute(
+            "UPDATE deliveries SET status='scheduled',error='',updated=? WHERE id=?",
+            (now(), i),
+        )
+
+
+@router.get("/posts")
+def posts(
+    start: int = 0,
+    end: int = 32503680000,
+    search: str = Query("", max_length=200),
+    network: str = "",
+    kind: str = "",
+    company: int = 0,
+    account: int = 0,
+    status: str = "",
+    media: str = "",
+    order: Literal["recent", "oldest", "name"] = "oldest",
+    offset: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=500),
+    u=Depends(reader),
+):
+    where = ["p.due>=?", "p.due<?"]
+    args = [start, end]
+    if media:
+        where.append("p.media=?")
+        args.append(media)
+    if kind:
+        where.append("p.kind=?")
+        args.append(kind)
+    if search.strip():
+        clause, params = predicate(search)
+        where.append(
+            "("
+            + clause
+            + " OR p.media IN (SELECT media FROM media_info WHERE instr(fold(title),?)))"
+        )
+        args.extend([*params, search.strip().casefold()])
+    match = []
+    for col, val in (
+        ("a.company", company),
+        ("a.id", account),
+        ("a.network", network),
+        ("d.status", status),
+    ):
+        if val:
+            match.append(col + "=?")
+            args.append(val)
+    if match:
+        clause = (
+            "EXISTS (SELECT 1 FROM deliveries d JOIN accounts a ON a.id=d.account WHERE d.post=p.id AND "
+            + " AND ".join(match)
+            + ")"
+        )
+        if match == ["d.status=?"] and status == "draft":
+            clause = (
+                "("
+                + clause
+                + " OR NOT EXISTS(SELECT 1 FROM deliveries WHERE post=p.id))"
+            )
+        where.append(clause)
+    base = " FROM posts p LEFT JOIN media m ON m.id=p.media WHERE " + " AND ".join(
+        where
+    )
+    with db() as c:
+        count = c.execute("SELECT count(*)" + base, args).fetchone()[0]
+        sorting = {
+            "recent": "p.due DESC,p.id DESC",
+            "oldest": "p.due,p.id",
+            "name": "fold(p.title),p.id",
+        }[order]
+        rows = c.execute(
+            "SELECT p.*,m.name filename,m.video,m.width,m.height,m.duration,m.size"
+            + base
+            + " ORDER BY "
+            + sorting
+            + " LIMIT ? OFFSET ?",
+            [*args, limit, offset],
+        )
+        data = {r["id"]: dict(r, deliveries=[]) for r in rows}
+        if data:
+            for d in c.execute(
+                "SELECT * FROM deliveries WHERE post IN ("
+                + ",".join("?" * len(data))
+                + ") ORDER BY id",
+                list(data),
+            ):
+                data[d["post"]]["deliveries"].append(dict(d))
+        return dict(total=count, items=list(data.values()))
