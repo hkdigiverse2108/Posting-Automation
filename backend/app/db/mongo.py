@@ -18,11 +18,24 @@ def get_mongo_db():
     if _client is None:
         _client = MongoClient(
             uri,
-            serverSelectionTimeoutMS=5000,
+            serverSelectionTimeoutMS=3000,
+            connectTimeoutMS=3000,
             tlsCAFile=certifi.where() if uri.startswith("mongodb+srv://") or "tls=true" in uri.lower() else None,
         )
     db_name = getenv("MONGO_DB", "planner").strip() or "planner"
     return _client[db_name]
+
+
+def _mongo_ready(mdb) -> bool:
+    """Fast 3s connectivity check so unreachable Mongo never stalls startup for 70+ seconds."""
+    if mdb is None:
+        return False
+    try:
+        mdb.client.admin.command("ping")
+        return True
+    except Exception as exc:
+        logging.warning("MongoDB unreachable, skipping sync: %s", exc)
+        return False
 
 
 def _migrate_non_object_ids(mdb):
@@ -79,7 +92,7 @@ def delete_old_logs(cutoff_ts: int):
 def hydrate_sqlite_from_mongo(conn):
     """Hydrate empty local SQLite tables from MongoDB Atlas on startup."""
     mdb = get_mongo_db()
-    if mdb is None:
+    if not _mongo_ready(mdb):
         return
     for table in CORE_COLLECTIONS:
         try:
@@ -109,7 +122,7 @@ def hydrate_sqlite_from_mongo(conn):
 def sync_all_to_mongo(conn):
     """Sync all core tables from SQLite into MongoDB Atlas preserving ObjectId _id."""
     mdb = get_mongo_db()
-    if mdb is None:
+    if not _mongo_ready(mdb):
         return
     for table in CORE_COLLECTIONS:
         try:
@@ -160,7 +173,7 @@ def next_id(name: str) -> int:
 def ensure_indexes():
     """Create MongoDB indexes and migrate legacy integer _ids to ObjectId."""
     mdb = get_mongo_db()
-    if mdb is None:
+    if not _mongo_ready(mdb):
         return
     try:
         _migrate_non_object_ids(mdb)
