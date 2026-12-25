@@ -34,7 +34,8 @@ def poll(read, success, failure):
 
 
 def instagram(c, a, p, m, t):
-    root = GRAPH + "/" + a["external"]
+    ig_graph = GRAPH.replace("graph.facebook.com", "graph.instagram.com") if t.startswith("IG") else GRAPH
+    root = ig_graph + "/" + a["external"]
     h = {"Authorization": "Bearer " + t}
     video = m["video"]
     options = {"video_url" if video else "image_url": signed(m["id"])}
@@ -47,7 +48,7 @@ def instagram(c, a, p, m, t):
     container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
     poll(
         lambda: check(
-            c.get(GRAPH + "/" + container, headers=h, params={"fields": "status_code"})
+            c.get(ig_graph + "/" + container, headers=h, params={"fields": "status_code"})
         ).json()["status_code"],
         {"FINISHED"},
         {"ERROR", "EXPIRED"},
