@@ -19,6 +19,13 @@ export default function AppRoutes() {
   const { user, setUser } = useAuth();
   return user ? <WorkspacePage key={user.id} /> : <Login onLogin={setUser} />;
 }
+const pageToPath = (p: Page) => (p === "calendar" ? "/" : `/${p}`);
+const pageFromPath = (pathname: string, allowed: Page[]): Page | undefined => {
+  const slug = pathname.replace(/^\/+|\/+$/g, "") as Page;
+  if (slug && allowed.includes(slug)) return slug;
+  return allowed[0];
+};
+
 function WorkspacePage() {
   const { user } = useAuth();
   const modules = Array.isArray(user?.modules) ? user.modules : [];
@@ -33,7 +40,9 @@ function WorkspacePage() {
         : canView,
   );
   const [target, jump] = useState<number>();
-  const [page, go] = useState<Page | undefined>(allowed[0]),
+  const [page, go] = useState<Page | undefined>(() =>
+    pageFromPath(window.location.pathname, allowed),
+  ),
     [scope, setScope] = useState({ company: 0, account: 0 }),
     [w, set] = useState<Workspace>({
       companies: [],
@@ -84,8 +93,17 @@ function WorkspacePage() {
       return () => clearTimeout(id);
     }
   }, [notice]);
+  useEffect(() => {
+    const onPop = () => go(pageFromPath(window.location.pathname, allowed));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [allowed.join(",")]);
   const change = (p: Page) => {
     if (p !== "calendar") jump(undefined);
+    const nextPath = pageToPath(p);
+    if (window.location.pathname !== nextPath) {
+      history.pushState(null, "", nextPath);
+    }
     go(p);
     open(false);
   };

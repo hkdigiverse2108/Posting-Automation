@@ -544,7 +544,23 @@ export default function Sidebar({
           <b>{user?.name}</b>
           <small>{owner ? "Administrator" : "Sub-admin"}</small>
         </div>
-        <button className="icon" title="Sign out" onClick={logout}>
+        <button
+          className="icon"
+          title="Sign out"
+          aria-label="Sign out"
+          onClick={() =>
+            setSidebarConfirm({
+              title: "Sign out",
+              message: "Are you sure you want to log out?",
+              confirmLabel: "Log out",
+              danger: true,
+              onConfirm: () => {
+                setSidebarConfirm(null);
+                logout();
+              },
+            })
+          }
+        >
           <LogOut />
         </button>
       </div>
