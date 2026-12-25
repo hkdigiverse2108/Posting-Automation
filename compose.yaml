@@ -7,9 +7,10 @@ services:
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
+      interval: 2s
+      timeout: 2s
+      retries: 10
+      start_period: 1s
 
   api:
     build: ./backend
@@ -24,17 +25,18 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
-    stop_grace_period: 40s
+    stop_grace_period: 5s
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health',timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health',timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
 
   worker:
     build: ./backend
     env_file: ./backend/.env
-    command: ["python", "-c", "import time; from app.db.database import init_db; from app.social.worker import start_workers; init_db(); stop = start_workers(); print('Worker started'); [time.sleep(60) for _ in iter(int, 1)]"]
+    command: ["python", "-c", "import signal, threading; from app.db.database import init_db; from app.social.worker import start_workers; init_db(); stop_evt = threading.Event(); signal.signal(signal.SIGTERM, lambda *_: stop_evt.set()); signal.signal(signal.SIGINT, lambda *_: stop_evt.set()); stop = start_workers(); print('Worker started', flush=True); stop_evt.wait(); stop()"]
     healthcheck:
       disable: true
     environment:
@@ -49,7 +51,7 @@ services:
       api:
         condition: service_healthy
     restart: unless-stopped
-    stop_grace_period: 40s
+    stop_grace_period: 5s
 
   web:
     build: ./frontend
