@@ -1,5 +1,7 @@
+import base64
 import hashlib
 import hmac
+import logging
 import re
 import time
 import uuid
@@ -133,6 +135,34 @@ def download_remote_media(
         tmp.unlink(missing_ok=True)
 
 
+def download_remote_thumbnail(raw_url: str, hrms_base: str) -> str:
+    url = normalize_media_download_url(raw_url, hrms_base)
+    if not url:
+        return ""
+    try:
+        with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, connect=10)) as client:
+            res = client.get(url, headers={"User-Agent": "PlannerBot/1.0"})
+            if res.status_code >= 400:
+                return ""
+            ctype = (res.headers.get("content-type") or "").split(";")[0].strip().lower()
+            data = res.content
+            if not data or len(data) > 5 * 1024 * 1024 or "text/html" in ctype:
+                return ""
+            if not ctype.startswith("image/"):
+                if data[:3] == b"\xff\xd8\xff":
+                    ctype = "image/jpeg"
+                elif data[:8] == b"\x89PNG\r\n\x1a\n":
+                    ctype = "image/png"
+                elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+                    ctype = "image/webp"
+                else:
+                    return ""
+            return f"data:{ctype};base64,{base64.b64encode(data).decode('ascii')}"
+    except Exception as exc:
+        logging.warning("HRMS thumbnail download skipped: %s", exc)
+        return ""
+
+
 @router.get("/hrms/projects")
 def list_hrms_projects(u=Depends(reader)):
     base, key = _hrms_config()
@@ -218,6 +248,7 @@ class HrmsImportRequest(BaseModel):
     schedule_date: str = ""
     schedule_time: str = "18:00"
     media_url: str = ""
+    thumbnail_url: str = ""
     company_id: int = 0
     accounts: list[int] = Field(default_factory=list, max_length=50)
     action: Literal["schedule", "draft", "now"] = "schedule"
@@ -285,6 +316,10 @@ def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
         if is_video and mapped_kind == "image":
             mapped_kind = "reel"
 
+    thumbnail_data = ""
+    if b.thumbnail_url.strip():
+        thumbnail_data = download_remote_thumbnail(b.thumbnail_url, base)
+
     draft = b.action == "draft"
     post_payload = PostSchema(
         title=b.topic_title.strip(),
@@ -295,6 +330,7 @@ def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
         due=due,
         privacy="private",
         kids=False,
+        thumbnail=thumbnail_data,
         action=b.action,
     )
     try:
@@ -315,8 +351,8 @@ def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
                 validate_post(post_payload, m_row, a)
 
             post_id = c.execute(
-                """INSERT INTO posts(title,caption,kind,media,due,privacy,kids,owner,hrms_content_id)
-                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO posts(title,caption,kind,media,due,privacy,kids,thumbnail,owner,hrms_content_id)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (
                     b.topic_title.strip(),
                     b.caption_text,
@@ -325,6 +361,7 @@ def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
                     due,
                     "private",
                     0,
+                    thumbnail_data,
                     u["id"],
                     b.content_id,
                 ),

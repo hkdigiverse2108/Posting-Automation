@@ -287,6 +287,78 @@ def post_stats(i: int, u=Depends(reader)):
     return totals
 
 
+@router.post("/posts/{i}/resolve-urls")
+def resolve_post_urls(i: int, u=Depends(reader)):
+    import httpx
+    from app.social.oauth import valid_token
+    from app.social.publish import GRAPH
+
+    with db() as c:
+        rows = c.execute(
+            """SELECT d.id as delivery_id, d.remote, a.id as account_id, a.network, a.token, a.refresh, a.expires
+               FROM deliveries d
+               JOIN accounts a ON a.id = d.account
+               WHERE d.post=? AND d.remote<>''""",
+            (i,),
+        ).fetchall()
+
+    resolved: dict[int, str] = {}
+    updates: list[tuple[int, str]] = []
+    for r in rows:
+        remote = str(r["remote"] or "").strip()
+        if not remote:
+            continue
+        if remote.startswith("http://") or remote.startswith("https://"):
+            resolved[r["delivery_id"]] = remote
+            continue
+        if r["network"] == "instagram":
+            try:
+                tok = valid_token(dict(r))
+                ig_graph = (
+                    GRAPH.replace("graph.facebook.com", "graph.instagram.com")
+                    if tok.startswith("IG")
+                    else GRAPH
+                )
+                res = httpx.get(
+                    f"{ig_graph}/{remote}",
+                    params={"fields": "permalink"},
+                    headers={"Authorization": "Bearer " + tok},
+                    timeout=10,
+                )
+                if res.status_code == 200:
+                    perma = (res.json() or {}).get("permalink")
+                    if perma:
+                        resolved[r["delivery_id"]] = perma
+                        updates.append((r["delivery_id"], perma))
+            except Exception:
+                pass
+        elif r["network"] == "facebook":
+            try:
+                tok = valid_token(dict(r))
+                res = httpx.get(
+                    f"{GRAPH}/{remote}",
+                    params={"fields": "permalink_url"},
+                    headers={"Authorization": "Bearer " + tok},
+                    timeout=10,
+                )
+                if res.status_code == 200:
+                    perma = (res.json() or {}).get("permalink_url")
+                    if perma:
+                        resolved[r["delivery_id"]] = perma
+                        updates.append((r["delivery_id"], perma))
+            except Exception:
+                pass
+
+    if updates:
+        with db() as c:
+            for did, url in updates:
+                c.execute("UPDATE deliveries SET remote=? WHERE id=?", (url, did))
+                c.execute("UPDATE logs SET remote=? WHERE delivery_id=?", (url, did))
+        cache_bump("posts:v")
+
+    return {"resolved": resolved}
+
+
 @router.get("/posts")
 def posts(
     start: int = 0,

@@ -78,19 +78,34 @@ def facebook(c, a, p, m, t):
             raise ProviderError("Page rejected publication.")
         return result
 
+    def with_permalink(remote_id):
+        try:
+            perma = check(
+                c.get(
+                    GRAPH + "/" + remote_id,
+                    headers={"Authorization": "Bearer " + t},
+                    params={"fields": "permalink_url"},
+                )
+            ).json().get("permalink_url")
+            if perma:
+                return perma
+        except Exception:
+            pass
+        return remote_id
+
     story = p["kind"] == "story"
     if not m:
-        return "published", post("feed", message=p["caption"])["id"]
+        return "published", with_permalink(post("feed", message=p["caption"])["id"])
     if not m["video"]:
         if story:
             photo = post("photos", published="false", url=signed(m["id"]))["id"]
             return "submitted", post("photo_stories", photo_id=photo)["post_id"]
         result = post("photos", url=signed(m["id"]), message=p["caption"])
-        return "published", result.get("post_id") or result["id"]
+        return "published", with_permalink(result.get("post_id") or result["id"])
     if p["kind"] == "video":
-        return "submitted", post(
-            "videos", file_url=signed(m["id"]), description=p["caption"]
-        )["id"]
+        return "submitted", with_permalink(
+            post("videos", file_url=signed(m["id"]), description=p["caption"])["id"]
+        )
     edge = "video_stories" if story else "video_reels"
     init = post(edge, upload_phase="start")
     video = init["video_id"]
@@ -114,7 +129,8 @@ def facebook(c, a, p, m, t):
     result = post(edge, upload_phase="finish", video_id=video, **params)
     if not result.get("success") and not result.get("post_id"):
         raise ProviderError("Page did not confirm submission.")
-    return "submitted", result.get("post_id", video)
+    rid = result.get("post_id", video)
+    return "submitted", rid if story else with_permalink(rid)
 
 
 def linkedin(c, a, p, m, t):

@@ -134,6 +134,7 @@ export default function HrmsSync() {
         schedule_date: selectedItem.schedule_date || dateFilter || todayStr,
         schedule_time: scheduleTime,
         media_url: selectedItem.media_url || "",
+        thumbnail_url: selectedItem.thumbnail_url || "",
         company_id: companyId,
         accounts: accountIds,
         action,

@@ -81,19 +81,26 @@ export default function CalendarPage({
   clear: () => void;
 }) {
   const { w, edit, owner, manage, notify } = useHub();
-  const getRemoteUrl = (network?: string, remote?: string, username?: string): string | null => {
+  const getRemoteUrl = (network?: string, remote?: string, kind?: string): string | null => {
     if (!remote) return null;
     if (/^https?:\/\//i.test(remote)) return remote;
     if (network === "facebook") {
-      const [pid, postId] = remote.split("_");
-      return postId
-        ? `https://www.facebook.com/${pid}/posts/${postId}`
-        : `https://www.facebook.com/${remote}`;
+      if (remote.includes("_")) {
+        const [pid, postId] = remote.split("_");
+        return `https://www.facebook.com/${pid}/posts/${postId}`;
+      }
+      if (kind === "reel") return `https://www.facebook.com/reel/${remote}`;
+      if (kind === "video") return `https://www.facebook.com/watch/?v=${remote}`;
+      return `https://www.facebook.com/${remote}`;
     }
-    if (network === "youtube") return `https://www.youtube.com/watch?v=${remote}`;
+    if (network === "youtube") {
+      return kind === "reel"
+        ? `https://www.youtube.com/shorts/${remote}`
+        : `https://www.youtube.com/watch?v=${remote}`;
+    }
     if (network === "x") return `https://x.com/i/web/status/${remote}`;
     if (network === "linkedin") return `https://www.linkedin.com/feed/update/${remote}`;
-    if (network === "instagram" && username) return `https://www.instagram.com/${username}/`;
+    if (network === "threads") return `https://www.threads.net/post/${remote}`;
     return null;
   };
   const getRemoteId = (remote?: string): string => {
@@ -143,7 +150,29 @@ export default function CalendarPage({
     }>(`/posts/${statsPost.id}/stats`)
       .then(setLiveStats)
       .catch(() => setLiveStats(null));
-  }, [statsPost]);
+
+    const needsResolve = statsPost.deliveries.some(
+      (d) => d.remote && !/^https?:\/\//i.test(d.remote),
+    );
+    if (needsResolve) {
+      api<{ resolved: Record<string, string> }>(
+        `/posts/${statsPost.id}/resolve-urls`,
+        "POST",
+      )
+        .then(({ resolved }) => {
+          if (!resolved || !Object.keys(resolved).length) return;
+          const patch = (post: Post): Post => ({
+            ...post,
+            deliveries: post.deliveries.map((d) =>
+              resolved[d.id] ? { ...d, remote: resolved[d.id] } : d,
+            ),
+          });
+          setStatsPost((cur) => (cur && cur.id === statsPost.id ? patch(cur) : cur));
+          set((list) => list.map((item) => (item.id === statsPost.id ? patch(item) : item)));
+        })
+        .catch(() => {});
+    }
+  }, [statsPost?.id]);
   const [deletePost, setDeletePost] = useState<Post | null>(null);
   const [focus, go] = useState(() =>
       initial ? iso(new Date(initial * 1000)) : today(),
@@ -594,15 +623,50 @@ export default function CalendarPage({
                             <button
                               type="button"
                               title="Open Post"
-                              onClick={() => {
+                              onClick={async () => {
                                 const d = p.deliveries.find((x) => x.remote);
-                                const acc = d ? w.accounts.find((a) => a.id === d.account) : undefined;
-                                const url = getRemoteUrl(acc?.network, d?.remote, acc?.name);
-                                if (url) {
-                                  window.open(url, "_blank", "noopener,noreferrer");
+                                if (!d?.remote) {
+                                  notify("Post is not published yet");
                                   return;
                                 }
-                                notify("Post is not published yet or live URL is unavailable");
+                                const acc = w.accounts.find((a) => a.id === d.account);
+                                const direct = getRemoteUrl(acc?.network, d.remote, p.kind);
+                                if (direct) {
+                                  window.open(direct, "_blank", "noopener,noreferrer");
+                                  return;
+                                }
+                                const tab = window.open("", "_blank", "noopener,noreferrer");
+                                try {
+                                  const { resolved } = await api<{ resolved: Record<string, string> }>(
+                                    `/posts/${p.id}/resolve-urls`,
+                                    "POST",
+                                  );
+                                  const url = resolved?.[d.id];
+                                  if (url) {
+                                    set((list) =>
+                                      list.map((item) =>
+                                        item.id === p.id
+                                          ? {
+                                              ...item,
+                                              deliveries: item.deliveries.map((x) =>
+                                                resolved[x.id] ? { ...x, remote: resolved[x.id] } : x,
+                                              ),
+                                            }
+                                          : item,
+                                      ),
+                                    );
+                                    if (tab) {
+                                      tab.location.href = url;
+                                    } else {
+                                      window.open(url, "_blank", "noopener,noreferrer");
+                                    }
+                                    return;
+                                  }
+                                } catch {
+                                  // handled below
+                                }
+                                if (tab) tab.close();
+                                notify("Live post URL could not be resolved yet");
                               }}
                               style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
                             >
@@ -987,7 +1051,7 @@ export default function CalendarPage({
                   .filter((d) => d.remote)
                   .map((d) => {
                     const acc = w.accounts.find((a) => a.id === d.account);
-                    const url = getRemoteUrl(acc?.network, d.remote, acc?.name);
+                    const url = getRemoteUrl(acc?.network, d.remote, statsPost.kind);
                     const remoteId = getRemoteId(d.remote);
                     return (
                       <div
