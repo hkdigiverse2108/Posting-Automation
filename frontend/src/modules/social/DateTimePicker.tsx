@@ -319,25 +319,49 @@ export function Select({
   options,
   onChange,
   align = "right",
+  searchable = true,
+  searchPlaceholder = "Search…",
 }: {
   value: string | number;
   options: Array<{ value: string | number; label: string }>;
   onChange: (v: string) => void;
   align?: "left" | "right";
+  searchable?: boolean;
+  searchPlaceholder?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left?: number; right?: number; width?: number }>({ top: 0 });
+  const [query, setQuery] = useState("");
+  const [pos, setPos] = useState<{ top: number; left: number; width: number }>({
+    top: 0,
+    left: 0,
+    width: 220,
+  });
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
+    const keyHandler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("keydown", keyHandler);
+    return () => {
+      document.removeEventListener("mousedown", handler);
+      document.removeEventListener("keydown", keyHandler);
+    };
   }, []);
 
+  useEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
+
   const current = options.find((o) => String(o.value) === String(value));
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? options.filter((o) => o.label.toLowerCase().includes(q))
+    : options;
 
   return (
     <div ref={ref} style={{ position: "relative" }}>
@@ -346,7 +370,14 @@ export function Select({
         onClick={() => {
           if (!open && ref.current) {
             const r = ref.current.getBoundingClientRect();
-            setPos({ top: r.bottom + 6, left: r.left, width: r.width });
+            const width = Math.max(r.width, 220);
+            const left =
+              align === "left"
+                ? r.left
+                : Math.min(r.left, Math.max(12, window.innerWidth - width - 12));
+            const openUp = r.bottom + 280 > window.innerHeight && r.top > 280;
+            const top = openUp ? Math.max(12, r.top - 280) : r.bottom + 6;
+            setPos({ top, left, width });
           }
           setOpen((o) => !o);
         }}
@@ -356,19 +387,27 @@ export function Select({
           alignItems: "center",
           justifyContent: "space-between",
           gap: "8px",
-          padding: "7px 12px",
-          borderRadius: "10px",
-          border: "1px solid var(--line, #e2ddd5)",
-          background: "var(--card, #ffffff)",
-          color: "var(--ink, #1c1917)",
+          padding: "9px 12px",
+          borderRadius: "11px",
+          border: "1px solid var(--line, #d9d6cf)",
+          background: "var(--white, #fffefa)",
+          color: "var(--ink, #1c1b1a)",
           fontSize: "13px",
           fontWeight: 500,
           cursor: "pointer",
-          minWidth: "140px",
+          minWidth: "150px",
         }}
       >
         <span className="truncate">{current?.label ?? ""}</span>
-        <ChevronDown size={14} style={{ opacity: 0.65, flexShrink: 0 }} />
+        <ChevronDown
+          size={15}
+          style={{
+            opacity: 0.65,
+            flexShrink: 0,
+            transform: open ? "rotate(180deg)" : "none",
+            transition: "transform 0.15s ease",
+          }}
+        />
       </button>
 
       {open && (
@@ -379,46 +418,76 @@ export function Select({
             left: pos.left,
             width: pos.width,
             zIndex: 9999,
-            maxHeight: "220px",
-            overflowY: "auto",
-            padding: "6px",
+            padding: "8px",
             borderRadius: "14px",
-            border: "1px solid var(--line, #e2ddd5)",
-            background: "var(--card, #ffffff)",
-            boxShadow: "0 12px 32px rgba(28, 25, 23, 0.14)",
+            border: "1px solid var(--line, #e4e0d8)",
+            background: "var(--card, #faf9f5)",
+            boxShadow: "0 14px 36px rgba(28, 25, 23, 0.18)",
             display: "flex",
             flexDirection: "column",
-            gap: "2px",
+            gap: "6px",
           }}
         >
-          {options.map((opt) => {
-            const selected = String(opt.value) === String(value);
-            return (
-              <button
-                key={String(opt.value)}
-                type="button"
-                onClick={() => {
-                  onChange(String(opt.value));
-                  setOpen(false);
-                }}
-                style={{
-                  textAlign: "left",
-                  padding: "7px 10px",
-                  borderRadius: "8px",
-                  border: "none",
-                  background: selected
-                    ? "var(--accent, #f5b841)"
-                    : "transparent",
-                  color: selected ? "#1c1917" : "inherit",
-                  fontWeight: selected ? 600 : 400,
-                  fontSize: "13px",
-                  cursor: "pointer",
-                }}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
+          {searchable && (
+            <input
+              type="search"
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={searchPlaceholder}
+              style={{
+                padding: "7px 10px",
+                fontSize: "13px",
+                borderRadius: "9px",
+                border: "1px solid var(--line, #e4e0d8)",
+                background: "var(--white, #fffefa)",
+              }}
+            />
+          )}
+          <div
+            style={{
+              maxHeight: "220px",
+              overflowY: "auto",
+              display: "flex",
+              flexDirection: "column",
+              gap: "2px",
+            }}
+          >
+            {filtered.length === 0 ? (
+              <div style={{ padding: "10px", fontSize: "12px", opacity: 0.6, textAlign: "center" }}>
+                No matching options
+              </div>
+            ) : (
+              filtered.map((opt) => {
+                const selected = String(opt.value) === String(value);
+                return (
+                  <button
+                    key={String(opt.value)}
+                    type="button"
+                    onClick={() => {
+                      onChange(String(opt.value));
+                      setOpen(false);
+                    }}
+                    style={{
+                      textAlign: "left",
+                      justifyContent: "flex-start",
+                      padding: "8px 10px",
+                      borderRadius: "9px",
+                      border: "none",
+                      background: selected ? "var(--yellow, #fcd06b)" : "transparent",
+                      color: selected ? "#1c1b1a" : "inherit",
+                      fontWeight: selected ? 600 : 450,
+                      fontSize: "13px",
+                      cursor: "pointer",
+                      width: "100%",
+                    }}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
       )}
     </div>

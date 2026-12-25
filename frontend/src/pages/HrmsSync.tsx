@@ -1,7 +1,21 @@
 import { useEffect, useState } from "react";
-import { DownloadCloud, RefreshCw, CheckCircle2, ExternalLink, Search, Calendar } from "lucide-react";
+import {
+  DownloadCloud,
+  RefreshCw,
+  CheckCircle2,
+  ExternalLink,
+  Search,
+  Calendar,
+  Copy,
+  Check,
+  Clapperboard,
+  Image as ImageIcon,
+  CircleDashed,
+  Layers,
+} from "lucide-react";
 import { api } from "../services/api";
 import { iso } from "../common/date";
+import { DatePicker, Select } from "../modules/social/DateTimePicker";
 import { Net, usable, useDelay, useHub } from "../modules/social/ui";
 
 interface HrmsProject {
@@ -26,6 +40,8 @@ interface HrmsCcItem {
   already_imported?: boolean;
 }
 
+const isValidUrl = (u?: string) => Boolean(u && /^(https?:\/\/|\/)/i.test(u.trim()));
+
 export default function HrmsSync() {
   const { w, edit, reload, notify } = useHub();
   const todayStr = iso(new Date());
@@ -42,6 +58,7 @@ export default function HrmsSync() {
   const [searchInput, setSearchInput] = useState("");
   const search = useDelay(searchInput);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [selectedItem, setSelectedItem] = useState<HrmsCcItem | null>(null);
   const [companyId, setCompanyId] = useState(0);
@@ -183,41 +200,37 @@ export default function HrmsSync() {
           />
         </div>
 
-        <select
-          value={projectFilter}
-          onChange={(e) => setProjectFilter(e.target.value)}
-          style={{ width: "auto", minWidth: "180px", flex: "0 1 220px" }}
-        >
-          <option value="">All active brands ({projects.length})</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        <div style={{ minWidth: "200px", flex: "0 1 230px" }}>
+          <Select
+            value={projectFilter}
+            onChange={setProjectFilter}
+            searchPlaceholder="Search brand…"
+            options={[
+              { value: "", label: `All active brands (${projects.length})` },
+              ...projects.map((p) => ({ value: p.id, label: p.name })),
+            ]}
+          />
+        </div>
 
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          style={{ width: "auto", minWidth: "160px", flex: "0 1 180px" }}
-        >
-          <option value="">All pending/approved</option>
-          <option value="Approved">Approved</option>
-          <option value="Pending Approval">Pending Approval</option>
-          <option value="In Progress">In Progress</option>
-          <option value="In Review">In Review</option>
-          <option value="Published">Published</option>
-          <option value="ALL">Include Published</option>
-        </select>
+        <div style={{ minWidth: "175px", flex: "0 1 190px" }}>
+          <Select
+            value={statusFilter}
+            onChange={setStatusFilter}
+            searchPlaceholder="Search status…"
+            options={[
+              { value: "", label: "All pending/approved" },
+              { value: "Approved", label: "Approved" },
+              { value: "Pending Approval", label: "Pending Approval" },
+              { value: "In Progress", label: "In Progress" },
+              { value: "In Review", label: "In Review" },
+              { value: "Published", label: "Published" },
+              { value: "ALL", label: "Include Published" },
+            ]}
+          />
+        </div>
 
         <div className="row" style={{ gap: "6px", alignItems: "center", flex: "0 0 auto" }}>
-          <input
-            type="date"
-            value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
-            aria-label="Filter by schedule date"
-            style={{ width: "auto", minWidth: "150px" }}
-          />
+          <DatePicker value={dateFilter} onChange={setDateFilter} align="right" />
           <button
             type="button"
             className={dateFilter === todayStr ? "dark" : "chip"}
@@ -309,18 +322,57 @@ export default function HrmsSync() {
                       </strong>
                       <span
                         className="chip"
-                        style={{ background: "var(--soft)", fontWeight: 600 }}
+                        style={{
+                          background: "#eef2ff",
+                          color: "#3730a3",
+                          borderColor: "#c7d2fe",
+                          fontWeight: 600,
+                        }}
                       >
                         {item.project_name}
                       </span>
-                      <span className="chip">{item.content_type}</span>
+                      {(() => {
+                        const ct = (item.content_type || "Post").toLowerCase();
+                        const styleMap: Record<string, { bg: string; color: string; border: string }> = {
+                          reel: { bg: "#fdf2f8", color: "#be185d", border: "#fbcfe8" },
+                          post: { bg: "#eff6ff", color: "#1d4ed8", border: "#bfdbfe" },
+                          story: { bg: "#fff7ed", color: "#c2410c", border: "#fed7aa" },
+                          carousel: { bg: "#f0fdfa", color: "#0f766e", border: "#99f6e4" },
+                        };
+                        const st = styleMap[ct] || styleMap.post;
+                        return (
+                          <span
+                            className="chip"
+                            style={{
+                              background: st.bg,
+                              color: st.color,
+                              borderColor: st.border,
+                              fontWeight: 600,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "4px",
+                            }}
+                          >
+                            {ct === "reel" ? (
+                              <Clapperboard size={12} />
+                            ) : ct === "story" ? (
+                              <CircleDashed size={12} />
+                            ) : ct === "carousel" ? (
+                              <Layers size={12} />
+                            ) : (
+                              <ImageIcon size={12} />
+                            )}
+                            {item.content_type}
+                          </span>
+                        );
+                      })()}
                       <span
                         className="chip"
                         style={
                           item.approval_status === "Approved"
-                            ? { background: "#dcfce7", color: "#15803d", borderColor: "#86efac" }
+                            ? { background: "#dcfce7", color: "#15803d", borderColor: "#86efac", fontWeight: 600 }
                             : item.approval_status === "Pending Approval"
-                              ? { background: "#fef3c7", color: "#92400e", borderColor: "#fde68a" }
+                              ? { background: "#fef3c7", color: "#92400e", borderColor: "#fde68a", fontWeight: 600 }
                               : undefined
                         }
                       >
@@ -344,8 +396,9 @@ export default function HrmsSync() {
                         <p
                           style={{
                             fontSize: "13px",
-                            opacity: 0.88,
+                            opacity: 0.9,
                             whiteSpace: "pre-wrap",
+                            wordBreak: "break-word",
                             overflow: "hidden",
                             display: expanded ? "block" : "-webkit-box",
                             WebkitLineClamp: expanded ? undefined : 3,
@@ -354,31 +407,63 @@ export default function HrmsSync() {
                         >
                           {item.caption_text}
                         </p>
-                        {isLong && (
+                        <div className="row" style={{ gap: "10px", alignItems: "center", marginTop: "4px" }}>
+                          {isLong && (
+                            <button
+                              type="button"
+                              className="link"
+                              style={{ padding: "2px 0", fontSize: "12px" }}
+                              onClick={() =>
+                                setExpandedIds((prev) => ({ ...prev, [item.id]: !expanded }))
+                              }
+                            >
+                              {expanded ? "Show less" : "Show more"}
+                            </button>
+                          )}
                           <button
                             type="button"
-                            className="link"
-                            style={{ padding: "2px 0", marginTop: "2px", fontSize: "12px" }}
-                            onClick={() =>
-                              setExpandedIds((prev) => ({ ...prev, [item.id]: !expanded }))
-                            }
+                            className="chip"
+                            style={{ padding: "3px 10px", fontSize: "12px" }}
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard?.writeText(item.caption_text);
+                                setCopiedId(item.id);
+                                notify("Caption copied as-is");
+                                setTimeout(() => setCopiedId((id) => (id === item.id ? null : id)), 2000);
+                              } catch {
+                                notify("Copy failed — select caption manually");
+                              }
+                            }}
                           >
-                            {expanded ? "Show less" : "Show more"}
+                            {copiedId === item.id ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedId === item.id ? "Copied" : "Copy caption"}
                           </button>
-                        )}
+                        </div>
                       </div>
                     )}
 
-                    {item.media_url && (
-                      <div style={{ marginTop: "8px", fontSize: "12px", opacity: 0.75 }}>
-                        <a
-                          href={item.media_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
-                        >
-                          Media source <ExternalLink size={12} />
-                        </a>
+                    {(isValidUrl(item.media_url) || isValidUrl(item.thumbnail_url)) && (
+                      <div className="row" style={{ marginTop: "8px", gap: "14px", fontSize: "12px", opacity: 0.85, flexWrap: "wrap" }}>
+                        {isValidUrl(item.media_url) && (
+                          <a
+                            href={item.media_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+                          >
+                            Media source <ExternalLink size={12} />
+                          </a>
+                        )}
+                        {isValidUrl(item.thumbnail_url) && (
+                          <a
+                            href={item.thumbnail_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+                          >
+                            Thumbnail source <ExternalLink size={12} />
+                          </a>
+                        )}
                       </div>
                     )}
                   </div>
@@ -411,14 +496,15 @@ export default function HrmsSync() {
             <div className="stack" style={{ gap: "10px" }}>
               <label>
                 Target Brand
-                <select value={companyId} onChange={(e) => setCompanyId(Number(e.target.value))}>
-                  <option value={0}>Auto-create / match "{selectedItem.project_name}"</option>
-                  {w.companies.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  value={companyId}
+                  onChange={(v) => setCompanyId(Number(v))}
+                  searchPlaceholder="Search brand…"
+                  options={[
+                    { value: 0, label: `Auto-create / match "${selectedItem.project_name}"` },
+                    ...w.companies.map((c) => ({ value: c.id, label: c.name })),
+                  ]}
+                />
               </label>
 
               <div>
@@ -457,14 +543,16 @@ export default function HrmsSync() {
                 </label>
                 <label style={{ flex: 1 }}>
                   Action
-                  <select
+                  <Select
                     value={action}
-                    onChange={(e) => setAction(e.target.value as "schedule" | "draft" | "now")}
-                  >
-                    <option value="schedule">Schedule</option>
-                    <option value="draft">Save draft</option>
-                    <option value="now">Post now</option>
-                  </select>
+                    onChange={(v) => setAction(v as "schedule" | "draft" | "now")}
+                    searchPlaceholder="Search action…"
+                    options={[
+                      { value: "schedule", label: "Schedule" },
+                      { value: "draft", label: "Save draft" },
+                      { value: "now", label: "Post now" },
+                    ]}
+                  />
                 </label>
               </div>
 

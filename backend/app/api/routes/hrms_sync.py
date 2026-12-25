@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import editor, reader
 from app.api.routes.media import path, save_media_from_tmp, thumb
+from app.api.routes.posts import Post as PostSchema, validate as validate_post
 from app.core.config import LIVE, MAX_MB, MEDIA
 from app.db.cache import cache_bump, cache_del
 from app.db.database import db
@@ -40,12 +41,30 @@ def hrms_signed_headers(method: str, api_path: str, secret: str) -> dict[str, st
 
 def normalize_media_download_url(raw_url: str, hrms_base: str) -> str:
     raw = (raw_url or "").strip()
-    if not raw:
+    if not raw or raw.lower() in ("not required", "n/a", "na", "none", "null", "-"):
         return ""
     if raw.startswith("/"):
         if not hrms_base:
             raise HTTPException(400, "HRMS_API_URL is required for relative media paths")
         return f"{hrms_base}{raw}"
+
+    # Convert Google Drive folder share links to the first file's direct download URL
+    folder_m = re.search(r"drive\.google\.com/drive/(?:u/\d+/)?folders/([a-zA-Z0-9_-]+)", raw)
+    if folder_m:
+        fid = folder_m.group(1)
+        try:
+            with httpx.Client(follow_redirects=True, timeout=10) as hc:
+                html = hc.get(
+                    f"https://drive.google.com/embeddedfolderview?id={fid}#grid",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                ).text
+            file_ids = re.findall(r"(?:id=|/file/d/)([a-zA-Z0-9_-]{25,45})", html)
+            first_file = next((x for x in file_ids if x != fid), None)
+            if first_file:
+                return f"https://drive.google.com/uc?export=download&id={first_file}"
+        except Exception:
+            pass
+        raise HTTPException(422, "Could not find a downloadable file inside the Google Drive folder.")
 
     # Convert Google Drive share links to direct download URLs
     m = re.search(r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)", raw)
@@ -56,7 +75,7 @@ def normalize_media_download_url(raw_url: str, hrms_base: str) -> str:
 
     parsed = urlsplit(raw)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise HTTPException(422, f"Unsupported media URL: {raw}")
+        return ""
     return raw
 
 
@@ -267,34 +286,63 @@ def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
             mapped_kind = "reel"
 
     draft = b.action == "draft"
-    with db(True) as c:
-        for acc_id in b.accounts:
-            a = c.execute("SELECT * FROM accounts WHERE id=?", (acc_id,)).fetchone()
-            if not a:
-                raise HTTPException(422, "Selected account not found")
-            if not (a["enabled"] and bool(a["sandbox"]) != LIVE and (a["sandbox"] or a["token"])):
-                raise HTTPException(422, f"Reconnect or enable account {a['name']} first.")
+    post_payload = PostSchema(
+        title=b.topic_title.strip(),
+        caption=b.caption_text,
+        kind=mapped_kind,
+        media=media_id,
+        accounts=b.accounts,
+        due=due,
+        privacy="private",
+        kids=False,
+        action=b.action,
+    )
+    try:
+        with db(True) as c:
+            m_row = c.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone() if media_id else None
+            if mapped_kind == "text" and m_row:
+                raise HTTPException(422, "Text posts cannot have media.")
+            if not draft and mapped_kind != "text" and not m_row:
+                raise HTTPException(422, "Media file is required before scheduling.")
+            for acc_id in b.accounts:
+                a = c.execute("SELECT * FROM accounts WHERE id=?", (acc_id,)).fetchone()
+                if not a:
+                    raise HTTPException(422, "Selected account not found")
+                if not draft and mapped_kind == "text" and not b.caption_text.strip():
+                    raise HTTPException(422, f"Write post text for {a['name']}.")
+                if b.action == "schedule" and due <= now():
+                    raise HTTPException(422, f"{a['name']} needs a future date and time.")
+                validate_post(post_payload, m_row, a)
 
-        post_id = c.execute(
-            """INSERT INTO posts(title,caption,kind,media,due,privacy,kids,owner,hrms_content_id)
-               VALUES(?,?,?,?,?,?,?,?,?)""",
-            (
-                b.topic_title.strip(),
-                b.caption_text,
-                mapped_kind,
-                media_id,
-                due,
-                "private",
-                0,
-                u["id"],
-                b.content_id,
-            ),
-        ).lastrowid
+            post_id = c.execute(
+                """INSERT INTO posts(title,caption,kind,media,due,privacy,kids,owner,hrms_content_id)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    b.topic_title.strip(),
+                    b.caption_text,
+                    mapped_kind,
+                    media_id,
+                    due,
+                    "private",
+                    0,
+                    u["id"],
+                    b.content_id,
+                ),
+            ).lastrowid
 
-        c.executemany(
-            "INSERT INTO deliveries(post,account,status,updated) VALUES(?,?,?,?)",
-            [(post_id, acc_id, "draft" if draft else "scheduled", now()) for acc_id in b.accounts],
-        )
+            c.executemany(
+                "INSERT INTO deliveries(post,account,status,updated) VALUES(?,?,?,?)",
+                [(post_id, acc_id, "draft" if draft else "scheduled", now()) for acc_id in b.accounts],
+            )
+    except HTTPException:
+        if media_id:
+            with db(True) as c:
+                c.execute("DELETE FROM media_info WHERE media=?", (media_id,))
+                c.execute("DELETE FROM media WHERE id=?", (media_id,))
+            path({"id": media_id, "video": False}).unlink(missing_ok=True)
+            path({"id": media_id, "video": True}).unlink(missing_ok=True)
+            thumb(media_id).unlink(missing_ok=True)
+        raise
 
     cache_del("workspace")
     cache_bump("posts:v")

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCw, Search, AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { api } from "../services/api";
+import { Select } from "../modules/social/DateTimePicker";
 import { Net, State, platforms, states, useDelay, useHub } from "../modules/social/ui";
 import type { Network } from "../types";
 
@@ -135,41 +136,45 @@ export default function Logs() {
             style={{ paddingLeft: "34px", width: "100%" }}
           />
         </div>
-        <select
-          value={companyFilter}
-          onChange={(e) => setCompanyFilter(Number(e.target.value))}
-          style={{ width: "auto", minWidth: "150px", flex: "0 1 180px" }}
-        >
-          <option value={0}>All brands</option>
-          {w.companies.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={networkFilter}
-          onChange={(e) => setNetworkFilter(e.target.value)}
-          style={{ width: "auto", minWidth: "150px", flex: "0 1 170px" }}
-        >
-          <option value="">All platforms</option>
-          {(Object.keys(platforms) as Network[]).map((n) => (
-            <option key={n} value={n}>
-              {platforms[n]}
-            </option>
-          ))}
-        </select>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          style={{ width: "auto", minWidth: "150px", flex: "0 1 170px" }}
-        >
-          <option value="">All statuses</option>
-          <option value="published">Published</option>
-          <option value="simulated">Simulated</option>
-          <option value="failed">Failed</option>
-          <option value="review">Check delivery</option>
-        </select>
+        <div style={{ minWidth: "160px", flex: "0 1 190px" }}>
+          <Select
+            value={companyFilter}
+            onChange={(v) => setCompanyFilter(Number(v))}
+            searchPlaceholder="Search brand…"
+            options={[
+              { value: 0, label: "All brands" },
+              ...w.companies.map((c) => ({ value: c.id, label: c.name })),
+            ]}
+          />
+        </div>
+        <div style={{ minWidth: "155px", flex: "0 1 175px" }}>
+          <Select
+            value={networkFilter}
+            onChange={setNetworkFilter}
+            searchPlaceholder="Search platform…"
+            options={[
+              { value: "", label: "All platforms" },
+              ...(Object.keys(platforms) as Network[]).map((n) => ({
+                value: n,
+                label: platforms[n],
+              })),
+            ]}
+          />
+        </div>
+        <div style={{ minWidth: "155px", flex: "0 1 175px" }}>
+          <Select
+            value={statusFilter}
+            onChange={setStatusFilter}
+            searchPlaceholder="Search status…"
+            options={[
+              { value: "", label: "All statuses" },
+              { value: "published", label: "Published" },
+              { value: "simulated", label: "Simulated" },
+              { value: "failed", label: "Failed" },
+              { value: "review", label: "Check delivery" },
+            ]}
+          />
+        </div>
       </div>
 
       {error && (

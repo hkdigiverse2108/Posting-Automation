@@ -1,6 +1,7 @@
 import { useState, useEffect, type FormEvent } from "react";
 import Chips from "../common/Chips";
 import { ConfirmModal } from "../components/ui/ConfirmModal";
+import { Select } from "../modules/social/DateTimePicker";
 import { api } from "../services/api";
 import { form } from "../common/form";
 import type { User } from "../types";
@@ -135,10 +136,15 @@ export default function SubAdmins() {
             </label>
             <label>
               Access level
-              <select value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="sub">Sub-admin</option>
-                <option value="admin">Administrator</option>
-              </select>
+              <Select
+                value={role}
+                onChange={setRole}
+                searchPlaceholder="Search role…"
+                options={[
+                  { value: "sub", label: "Sub-admin" },
+                  { value: "admin", label: "Administrator" },
+                ]}
+              />
             </label>
             {role === "admin" ? (
               <p className="notice">
