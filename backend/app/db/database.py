@@ -35,7 +35,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,email TEXT UNIQUE,title TEXT,password TEXT,role TEXT,modules TEXT);
         CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER,title TEXT,date TEXT,time TEXT,done INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS companies(id INTEGER PRIMARY KEY,name TEXT COLLATE NOCASE NOT NULL UNIQUE);
-        CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,company INTEGER NOT NULL REFERENCES companies(id),network TEXT,name TEXT,external TEXT,token TEXT,expires INTEGER,enabled INTEGER DEFAULT 1,sandbox INTEGER,UNIQUE(network,external));
+        CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,company INTEGER NOT NULL REFERENCES companies(id),network TEXT,name TEXT,external TEXT,token TEXT,expires INTEGER,enabled INTEGER DEFAULT 1,sandbox INTEGER,avatar TEXT DEFAULT '',UNIQUE(network,external));
         CREATE TABLE IF NOT EXISTS flows(id TEXT PRIMARY KEY,owner INTEGER,expires INTEGER,payload TEXT);
         CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,name TEXT,video INTEGER,size INTEGER,width INTEGER,height INTEGER,duration REAL,created INTEGER);
         CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER,title TEXT,caption TEXT,kind TEXT,media TEXT REFERENCES media(id),due INTEGER,privacy TEXT,kids INTEGER,revision INTEGER DEFAULT 1);
@@ -49,22 +49,24 @@ def init_db():
         """)
     c.close()
     with db(True) as c:
+        cols = {r[1] for r in c.execute("PRAGMA table_info(accounts)").fetchall()}
+        if "avatar" not in cols:
+            c.execute("ALTER TABLE accounts ADD COLUMN avatar TEXT DEFAULT ''")
         install(c)
         prepare(c)
         if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
-            if len(ADMIN_PASSWORD) < 12 or "@" not in ADMIN_EMAIL:
-                raise RuntimeError("Set initial admin credentials with configure.py")
-            c.execute(
-                "INSERT INTO users(name,email,title,password,role,modules) VALUES(?,?,?,?,?,?)",
-                (
-                    "Admin",
-                    ADMIN_EMAIL,
-                    "Owner",
-                    hp(ADMIN_PASSWORD),
-                    "admin",
-                    json.dumps(sorted(MODULES)),
-                ),
-            )
+            if len(ADMIN_PASSWORD) >= 12 and "@" in ADMIN_EMAIL:
+                c.execute(
+                    "INSERT INTO users(name,email,title,password,role,modules) VALUES(?,?,?,?,?,?)",
+                    (
+                        "Admin",
+                        ADMIN_EMAIL,
+                        "Owner",
+                        hp(ADMIN_PASSWORD),
+                        "admin",
+                        json.dumps(sorted(MODULES)),
+                    ),
+                )
         c.execute(
             "UPDATE users SET modules=? WHERE role='admin'",
             (json.dumps(sorted(MODULES)),),

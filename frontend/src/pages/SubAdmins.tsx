@@ -1,5 +1,6 @@
 import { useState, useEffect, type FormEvent } from "react";
 import Chips from "../common/Chips";
+import { ConfirmModal } from "../components/ui/ConfirmModal";
 import { api } from "../services/api";
 import { form } from "../common/form";
 import type { User } from "../types";
@@ -9,7 +10,9 @@ export default function SubAdmins() {
   const [list, setList] = useState<User[]>([]),
     [open, setOpen] = useState(false),
     [mods, setMods] = useState<string[]>(["calendar"]),
-    [err, setErr] = useState("");
+    [err, setErr] = useState(""),
+    [busy, setBusy] = useState(false),
+    [removeTarget, setRemoveTarget] = useState<User | null>(null);
   const load = () =>
     api<User[]>("/subadmins")
       .then(setList)
@@ -18,15 +21,19 @@ export default function SubAdmins() {
     load();
   }, []);
   const add = async (e: FormEvent<HTMLFormElement>) => {
+    if (busy) return;
+    setBusy(true);
+    setErr("");
     try {
       await api("/subadmins", "POST", { ...form(e), role, modules: mods });
       setOpen(false);
       setRole("sub");
       setMods(["calendar"]);
-      setErr("");
       load();
     } catch (x) {
       setErr((x as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
   return (
@@ -90,13 +97,9 @@ export default function SubAdmins() {
                 {isActive ? "● Active" : "○ Inactive"}
               </button>
               <button
+                type="button"
                 className="chip"
-                onClick={() =>
-                  confirm(`Remove ${s.name}?`) &&
-                  api("/subadmins/" + s.id, "DELETE")
-                    .then(load)
-                    .catch((x) => setErr(x.message))
-                }
+                onClick={() => setRemoveTarget(s)}
               >
                 Remove
               </button>
@@ -160,11 +163,29 @@ export default function SubAdmins() {
               >
                 Cancel
               </button>
-              <button className="dark">Create member</button>
+              <button className="dark" disabled={busy} aria-busy={busy}>
+                {busy ? "Creating…" : "Create member"}
+              </button>
             </div>
           </form>
         </div>
       )}
+      <ConfirmModal
+        open={Boolean(removeTarget)}
+        title="Remove team member"
+        message={`Remove ${removeTarget?.name || "this member"} from the workspace?`}
+        confirmLabel="Remove"
+        danger
+        onCancel={() => setRemoveTarget(null)}
+        onConfirm={() => {
+          const target = removeTarget;
+          setRemoveTarget(null);
+          if (!target) return;
+          api("/subadmins/" + target.id, "DELETE")
+            .then(load)
+            .catch((x) => setErr((x as Error).message));
+        }}
+      />
     </div>
   );
 }

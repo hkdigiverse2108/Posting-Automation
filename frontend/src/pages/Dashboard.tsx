@@ -7,12 +7,22 @@ export default function Dashboard() {
   const { w } = useHub();
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  useEffect(() => {
+  const loadPosts = () => {
+    setLoading(true);
+    setError("");
     api("/posts?limit=500")
       .then((res) => setPosts(Array.isArray(res) ? res : res.items || []))
-      .catch(() => setPosts([]))
+      .catch((e) => {
+        setPosts([]);
+        setError((e as Error).message || "Failed to load analytics");
+      })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadPosts();
   }, []);
 
   const stats = useMemo(() => {
@@ -45,8 +55,31 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {error && (
+        <p className="err" role="alert">
+          {error}{" "}
+          <button type="button" onClick={loadPosts}>
+            Retry
+          </button>
+        </p>
+      )}
       {loading ? (
-        <p>Loading analytics...</p>
+        <div
+          aria-busy="true"
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+            gap: "12px",
+          }}
+        >
+          {[1, 2, 3, 4, 5].map((n) => (
+            <div
+              key={n}
+              className="skeleton"
+              style={{ height: "88px", borderRadius: "14px" }}
+            />
+          ))}
+        </div>
       ) : (
         <>
           <div

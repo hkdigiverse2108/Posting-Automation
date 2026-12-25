@@ -1,3 +1,5 @@
+import hashlib
+import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -5,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import editor, reader
 from app.core.config import LIVE
+from app.db.cache import cache_bump, cache_get, cache_set, cache_version
 from app.db.database import db
 from app.db.mongo import async_sync_mongo
 from app.db.search import predicate
@@ -195,12 +198,14 @@ def move(i: int, b: Move, u=Depends(editor)):
         ).fetchone()
         require(not scheduled or b.due > now(), "Choose a future date and time.")
         c.execute("UPDATE posts SET due=?,revision=revision+1 WHERE id=?", (b.due, i))
+    cache_bump("posts:v")
     return {"due": b.due}
 
 
 @router.post("/posts")
 def create(b: Post, u=Depends(editor)):
     res = save(b, u)
+    cache_bump("posts:v")
     async_sync_mongo()
     return res
 
@@ -208,6 +213,7 @@ def create(b: Post, u=Depends(editor)):
 @router.put("/posts/{i}")
 def update(i: int, b: Post, u=Depends(editor)):
     res = save(b, u, i)
+    cache_bump("posts:v")
     async_sync_mongo()
     return res
 
@@ -217,6 +223,7 @@ def delete(i: int, revision: int, u=Depends(editor)):
     with db(True) as c:
         editable(c, i, revision)
         c.execute("DELETE FROM posts WHERE id=?", (i,))
+    cache_bump("posts:v")
     async_sync_mongo()
 
 
@@ -239,6 +246,7 @@ def retry(i: int, u=Depends(editor)):
             "UPDATE deliveries SET status='scheduled',error='',updated=? WHERE id=?",
             (now(), i),
         )
+    cache_bump("posts:v")
 
 
 @router.get("/posts")
@@ -257,6 +265,16 @@ def posts(
     limit: int = Query(200, ge=1, le=500),
     u=Depends(reader),
 ):
+    q_hash = hashlib.sha256(
+        json.dumps(
+            [start, end, search, network, kind, company, account, status, media, order, offset, limit],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()[:16]
+    cache_key = f"posts:v{cache_version('posts:v')}:{q_hash}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
     where = ["p.due>=?", "p.due<?"]
     args = [start, end]
     if media:
@@ -323,4 +341,6 @@ def posts(
                 list(data),
             ):
                 data[d["post"]]["deliveries"].append(dict(d))
-        return dict(total=count, items=list(data.values()))
+        result = dict(total=count, items=list(data.values()))
+        cache_set(cache_key, result, ttl=20)
+        return result

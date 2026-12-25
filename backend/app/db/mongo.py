@@ -1,8 +1,10 @@
 from os import getenv
 import threading
-from pymongo import MongoClient, ReplaceOne
+from bson import ObjectId
+from pymongo import MongoClient, UpdateOne
 
 _client: MongoClient | None = None
+CORE_COLLECTIONS = ("users", "companies", "accounts", "media", "posts", "deliveries", "logs")
 
 
 def get_mongo_db():
@@ -17,14 +19,34 @@ def get_mongo_db():
     return _client[db_name]
 
 
+def _migrate_non_object_ids(mdb):
+    """Ensure every document in core collections uses a real BSON ObjectId as _id."""
+    for table in CORE_COLLECTIONS:
+        try:
+            for doc in list(mdb[table].find({})):
+                old_id = doc.get("_id")
+                if isinstance(old_id, ObjectId):
+                    continue
+                new_doc = {k: v for k, v in doc.items() if k != "_id"}
+                if "id" not in new_doc:
+                    new_doc["id"] = old_id
+                new_doc["_id"] = ObjectId()
+                mdb[table].delete_one({"_id": old_id})
+                mdb[table].insert_one(new_doc)
+        except Exception:
+            pass
+
+
 def sync_doc(collection: str, doc_id, data: dict):
-    """Upsert a document into MongoDB Atlas when MONGO_URI is configured."""
+    """Upsert a document into MongoDB Atlas using ObjectId _id and relational id."""
     mdb = get_mongo_db()
     if mdb is None:
         return
+    clean = {k: v for k, v in data.items() if k != "_id"}
+    clean["id"] = doc_id
     mdb[collection].update_one(
-        {"_id": doc_id},
-        {"$set": {**data, "_id": doc_id}},
+        {"id": doc_id},
+        {"$set": clean, "$setOnInsert": {"_id": ObjectId()}},
         upsert=True,
     )
 
@@ -34,31 +56,61 @@ def delete_doc(collection: str, doc_id):
     mdb = get_mongo_db()
     if mdb is None:
         return
-    mdb[collection].delete_one({"_id": doc_id})
+    mdb[collection].delete_one({"id": doc_id})
 
 
-def sync_all_to_mongo(conn):
-    """Sync all core tables from SQLite into MongoDB Atlas using bulk_write and delete sync."""
+def hydrate_sqlite_from_mongo(conn):
+    """Hydrate empty local SQLite tables from MongoDB Atlas on startup."""
     mdb = get_mongo_db()
     if mdb is None:
         return
-    for table in ("users", "companies", "accounts", "posts", "deliveries", "media", "logs"):
+    for table in CORE_COLLECTIONS:
+        try:
+            local_count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            docs = list(mdb[table].find({}))
+            if not docs:
+                continue
+            if table == "users" and local_count > 1:
+                continue
+            if table != "users" and local_count > 0:
+                continue
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            for doc in docs:
+                row = {k: v for k, v in doc.items() if k in cols}
+                if not row:
+                    continue
+                keys = ", ".join(row.keys())
+                placeholders = ", ".join(["?"] * len(row))
+                conn.execute(
+                    f"INSERT OR IGNORE INTO {table} ({keys}) VALUES ({placeholders})",
+                    tuple(row.values()),
+                )
+        except Exception:
+            pass
+
+
+def sync_all_to_mongo(conn):
+    """Sync all core tables from SQLite into MongoDB Atlas preserving ObjectId _id."""
+    mdb = get_mongo_db()
+    if mdb is None:
+        return
+    for table in CORE_COLLECTIONS:
         try:
             rows = conn.execute(f"SELECT * FROM {table}").fetchall()
             ops = []
-            active_ids = []
             for r in rows:
                 d = dict(r)
                 doc_id = d.get("id")
                 if doc_id is not None:
-                    active_ids.append(doc_id)
-                    ops.append(ReplaceOne({"_id": doc_id}, {**d, "_id": doc_id}, upsert=True))
+                    ops.append(
+                        UpdateOne(
+                            {"id": doc_id},
+                            {"$set": d, "$setOnInsert": {"_id": ObjectId()}},
+                            upsert=True,
+                        )
+                    )
             if ops:
                 mdb[table].bulk_write(ops, ordered=False)
-            if active_ids:
-                mdb[table].delete_many({"_id": {"$nin": active_ids}})
-            else:
-                mdb[table].delete_many({})
         except Exception:
             pass
 
@@ -89,10 +141,16 @@ def next_id(name: str) -> int:
 
 
 def ensure_indexes():
-    """Create MongoDB indexes for fast queries and uniqueness."""
+    """Create MongoDB indexes and migrate legacy integer _ids to ObjectId."""
     mdb = get_mongo_db()
     if mdb is None:
         return
+    _migrate_non_object_ids(mdb)
+    for table in CORE_COLLECTIONS:
+        try:
+            mdb[table].create_index("id", unique=True, sparse=True)
+        except Exception:
+            pass
     mdb["users"].create_index("email", unique=True)
     mdb["companies"].create_index("name", unique=True)
     mdb["accounts"].create_index([("network", 1), ("external", 1)], unique=True)

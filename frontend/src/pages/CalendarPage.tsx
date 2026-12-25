@@ -135,16 +135,15 @@ export default function CalendarPage({
         ? +advance(asDate(filters.to), 1) / 1000
         : 32503680000
       : +advance(days[days.length - 1], 1) / 1000;
-  const params = new URLSearchParams({
-    ...filters,
-    company: String(scope.company),
-    account: String(scope.account),
-    search,
-    start: String(start),
-    end: String(end),
-  });
-  params.delete("from");
-  params.delete("to");
+  const params = new URLSearchParams();
+  if (filters.network) params.set("network", filters.network);
+  if (filters.kind) params.set("kind", filters.kind);
+  if (filters.status) params.set("status", filters.status);
+  if (scope.company) params.set("company", String(scope.company));
+  if (scope.account) params.set("account", String(scope.account));
+  if (search.trim()) params.set("search", search.trim());
+  if (start > 0) params.set("start", String(start));
+  if (end < 32503680000) params.set("end", String(end));
   const paged = view === "Day" || view === "List";
   const key = params.toString();
   useEffect(() => {
@@ -161,13 +160,12 @@ export default function CalendarPage({
         const items: Post[] = [];
         let total = 0;
         do {
+          const reqParams = new URLSearchParams(key);
+          reqParams.set("limit", String(paged ? size : 500));
+          const offset = paged ? page * size : items.length;
+          if (offset > 0) reqParams.set("offset", String(offset));
           const chunk = await api<{ total: number; items: Post[] }>(
-            "/posts?" +
-              key +
-              "&limit=" +
-              (paged ? size : 500) +
-              "&offset=" +
-              (paged ? page * size : items.length),
+            "/posts?" + reqParams.toString(),
             "GET",
             undefined,
             controller.signal,

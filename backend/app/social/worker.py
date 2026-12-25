@@ -4,6 +4,7 @@ from threading import Event, Thread
 import httpx
 
 from app.core.config import LIVE, POLL
+from app.db.cache import acquire_lock, cache_bump, release_lock
 from app.db.database import db, q
 from app.db.mongo import async_sync_mongo
 from app.social import ProviderError, now
@@ -45,6 +46,9 @@ def tick():
     if not job:
         return False
     i, a, p, m = job
+    lock_key = f"lock:delivery:{i}"
+    if not acquire_lock(lock_key, ttl=300):
+        return False
     error = remote = ""
     try:
         if not a["enabled"] or LIVE == bool(a["sandbox"]):
@@ -61,15 +65,19 @@ def tick():
             "review",
             f"Unconfirmed response ({type(exc).__name__}). Check the destination before retrying.",
         )
-    q(
-        "UPDATE deliveries SET status=?,remote=?,error=?,updated=? WHERE id=? AND status='publishing'",
-        state,
-        str(remote),
-        error,
-        now(),
-        i,
-    )
-    async_sync_mongo()
+    try:
+        q(
+            "UPDATE deliveries SET status=?,remote=?,error=?,updated=? WHERE id=? AND status='publishing'",
+            state,
+            str(remote),
+            error,
+            now(),
+            i,
+        )
+        cache_bump("posts:v")
+        async_sync_mongo()
+    finally:
+        release_lock(lock_key)
     return True
 
 

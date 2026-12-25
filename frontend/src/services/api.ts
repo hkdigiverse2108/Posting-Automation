@@ -4,19 +4,50 @@ export async function api<T = any>(
   method = "GET",
   body?: unknown,
   signal?: AbortSignal,
+  timeoutMs = 30000,
 ): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    throw new Error("You appear to be offline. Check your internet connection.");
+  }
   const file = body instanceof FormData;
-  const r = await fetch(base + path, {
-    method,
-    signal,
-    headers: {
-      "X-Planner": "1",
-      ...(!file && body ? { "Content-Type": "application/json" } : {}),
-    },
-    body: file ? body : body ? JSON.stringify(body) : undefined,
-  });
+  const timeoutSignal =
+    typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+  const mergedSignal =
+    signal && timeoutSignal && "any" in AbortSignal
+      ? AbortSignal.any([signal, timeoutSignal])
+      : signal || timeoutSignal;
+
+  let r: Response;
+  try {
+    r = await fetch(base + path, {
+      method,
+      signal: mergedSignal,
+      headers: {
+        "X-Planner": "1",
+        ...(!file && body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: file ? body : body ? JSON.stringify(body) : undefined,
+    });
+  } catch (err) {
+    if ((err as Error)?.name === "TimeoutError") {
+      throw new Error("Request timed out. Please try again.");
+    }
+    if ((err as Error)?.name === "AbortError") {
+      throw err;
+    }
+    throw new Error("Network error. Check your connection and try again.");
+  }
+
   const d = await r.json().catch(() => null);
-  if (r.status === 401 && !["/login", "/me"].includes(path)) location.reload();
+  if (r.status === 401 && !["/login", "/me"].includes(path)) {
+    window.dispatchEvent(new CustomEvent("planner:unauthorized"));
+    throw new Error("Session expired. Please sign in again.");
+  }
+  if (r.status === 502 || r.status === 503) {
+    throw new Error("Service temporarily unavailable. Please try again shortly.");
+  }
   if (!r.ok)
     throw new Error(
       typeof d?.detail === "string"

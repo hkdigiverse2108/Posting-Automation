@@ -179,6 +179,7 @@ def connect(b: Connection, u=Depends(admin)):
             b.name.strip(),
             secrets.token_hex(16),
         )
+        cache_del("workspace")
         return {}
     if not all(keys(b.network)):
         raise HTTPException(400, "Configure this provider in backend/.env first")

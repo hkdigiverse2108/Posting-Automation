@@ -179,8 +179,12 @@ export default function Accounts({
                 className="icon"
                 aria-label="Copy URI"
                 onClick={async () => {
-                  await navigator.clipboard?.writeText(generatedUrl);
-                  notify("Connection URI copied to clipboard");
+                  try {
+                    await navigator.clipboard?.writeText(generatedUrl);
+                    notify("Connection URI copied to clipboard");
+                  } catch {
+                    notify("Copy manually from the box below");
+                  }
                 }}
               >
                 <Copy />

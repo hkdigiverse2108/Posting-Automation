@@ -20,14 +20,15 @@ export default function AppRoutes() {
 }
 function WorkspacePage() {
   const { user } = useAuth();
-  const owner = user!.role === "admin",
-    edit = user!.modules.includes("publish"),
-    canView = edit || user!.modules.includes("calendar");
+  const modules = Array.isArray(user?.modules) ? user.modules : [];
+  const owner = user?.role === "admin",
+    edit = modules.includes("publish"),
+    canView = edit || modules.includes("calendar");
   const allowed = (Object.keys(pages) as Page[]).filter((k) =>
     k === "team"
       ? owner
       : k === "dashboard"
-        ? user!.modules.includes(k)
+        ? modules.includes(k)
         : canView,
   );
   const [target, jump] = useState<number>();
@@ -131,18 +132,9 @@ function WorkspacePage() {
             </p>
           )}
           {!ready && !error && (
-            <div
-              className="page"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                minHeight: "60vh",
-                color: "var(--muted, #78716c)",
-                fontSize: "14px",
-              }}
-            >
-              Loading workspace…
+            <div className="page" aria-busy="true" style={{ display: "grid", gap: "14px" }}>
+              <div className="skeleton" style={{ height: "42px", width: "260px", borderRadius: "12px" }} />
+              <div className="skeleton" style={{ height: "320px", borderRadius: "14px" }} />
             </div>
           )}
           {ready && (
