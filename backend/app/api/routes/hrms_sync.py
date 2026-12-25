@@ -1,0 +1,308 @@
+import hashlib
+import hmac
+import re
+import time
+import uuid
+from datetime import datetime
+from os import getenv
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.deps import editor, reader
+from app.api.routes.media import path, save_media_from_tmp, thumb
+from app.core.config import LIVE, MAX_MB, MEDIA
+from app.db.cache import cache_bump, cache_del
+from app.db.database import db
+from app.db.mongo import async_sync_mongo
+from app.social import now
+
+router = APIRouter()
+
+
+def _hrms_config() -> tuple[str, str]:
+    base = (getenv("HRMS_API_URL") or "").strip().rstrip("/")
+    key = (getenv("HRMS_INTERNAL_API_KEY") or "").strip()
+    return base, key
+
+
+def hrms_signed_headers(method: str, api_path: str, secret: str) -> dict[str, str]:
+    """Generate short-lived HMAC-SHA256 headers so the raw secret never travels over HTTP."""
+    ts = str(int(time.time()))
+    msg = f"{ts}:{method.upper()}:{api_path}".encode("utf-8")
+    sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    return {"X-HRMS-Timestamp": ts, "X-HRMS-Signature": sig}
+
+
+def normalize_media_download_url(raw_url: str, hrms_base: str) -> str:
+    raw = (raw_url or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("/"):
+        if not hrms_base:
+            raise HTTPException(400, "HRMS_API_URL is required for relative media paths")
+        return f"{hrms_base}{raw}"
+
+    # Convert Google Drive share links to direct download URLs
+    m = re.search(r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)", raw)
+    if not m:
+        m = re.search(r"drive\.google\.com/(?:open|uc)\?(?:.*&)?id=([a-zA-Z0-9_-]+)", raw)
+    if m:
+        return f"https://drive.google.com/uc?export=download&id={m.group(1)}"
+
+    parsed = urlsplit(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(422, f"Unsupported media URL: {raw}")
+    return raw
+
+
+def download_remote_media(
+    raw_url: str,
+    hrms_base: str,
+    company: int,
+    account: int,
+    title: str,
+    kind: Literal["", "image", "video", "story", "reel"],
+) -> tuple[str, bool]:
+    url = normalize_media_download_url(raw_url, hrms_base)
+    if not url:
+        raise HTTPException(422, "Empty media URL")
+
+    i = uuid.uuid4().hex
+    tmp = MEDIA / (i + ".tmp")
+    try:
+        with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60, connect=10)) as client:
+            with client.stream("GET", url, headers={"User-Agent": "PlannerBot/1.0"}) as res:
+                if res.status_code >= 400:
+                    raise HTTPException(422, f"Failed to download media (HTTP {res.status_code})")
+                ctype = (res.headers.get("content-type") or "").lower()
+                if "text/html" in ctype:
+                    raise HTTPException(
+                        422,
+                        "Media URL returned an HTML page instead of a direct image/video file (check sharing permissions).",
+                    )
+                total = 0
+                with tmp.open("wb") as f:
+                    for chunk in res.iter_bytes(chunk_size=1024 * 256):
+                        total += len(chunk)
+                        if total > MAX_MB * 1024**2:
+                            raise HTTPException(413, f"Downloaded media exceeds {MAX_MB} MB limit")
+                        f.write(chunk)
+
+        with tmp.open("rb") as raw:
+            header = raw.read(16)
+        is_video = len(header) >= 8 and header[4:8] == b"ftyp"
+        ext = ".mp4" if is_video else ".jpg"
+        safe_name = (re.sub(r"[^a-zA-Z0-9._-]+", "_", title).strip("_") or "hrms_media")[:80] + ext
+        save_media_from_tmp(tmp, i, safe_name, is_video, company, account, title[:150], kind)
+        return i, is_video
+    except HTTPException:
+        path({"id": i, "video": False}).unlink(missing_ok=True)
+        path({"id": i, "video": True}).unlink(missing_ok=True)
+        thumb(i).unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        path({"id": i, "video": False}).unlink(missing_ok=True)
+        path({"id": i, "video": True}).unlink(missing_ok=True)
+        thumb(i).unlink(missing_ok=True)
+        raise HTTPException(422, f"Could not download/process media: {exc}") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@router.get("/hrms/projects")
+def list_hrms_projects(u=Depends(reader)):
+    base, key = _hrms_config()
+    if not base or not key:
+        return {"configured": False, "items": []}
+    api_path = "/internal/cc/projects"
+    try:
+        with httpx.Client(timeout=httpx.Timeout(12, connect=5)) as client:
+            res = client.get(
+                f"{base}{api_path}",
+                headers=hrms_signed_headers("GET", api_path, key),
+            )
+        if res.status_code >= 400:
+            raise HTTPException(502, f"HRMS returned HTTP {res.status_code}")
+        payload = res.json()
+        return {"configured": True, "items": payload.get("items") or []}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"Could not reach HRMS API: {exc}") from exc
+
+
+@router.get("/hrms/cc-items")
+def list_hrms_cc_items(
+    approval_status: str = "",
+    include_published: bool = False,
+    project_id: str = "",
+    date: str = "",
+    search: str = Query("", max_length=200),
+    u=Depends(reader),
+):
+    base, key = _hrms_config()
+    if not base or not key:
+        return {"configured": False, "items": []}
+
+    params: dict[str, str] = {}
+    if approval_status.strip():
+        params["approval_status"] = approval_status.strip()
+    if include_published:
+        params["include_published"] = "true"
+    if project_id:
+        params["project_id"] = project_id
+    if date.strip():
+        params["date"] = date.strip()[:10]
+    if search.strip():
+        params["search"] = search.strip()
+
+    api_path = "/internal/cc/ready-to-post"
+    try:
+        with httpx.Client(timeout=httpx.Timeout(15, connect=5)) as client:
+            res = client.get(
+                f"{base}{api_path}",
+                params=params,
+                headers=hrms_signed_headers("GET", api_path, key),
+            )
+        if res.status_code >= 400:
+            raise HTTPException(502, f"HRMS returned HTTP {res.status_code}")
+        payload = res.json()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"Could not reach HRMS API: {exc}") from exc
+
+    items = payload.get("items") or []
+    with db() as c:
+        imported_ids = {
+            r[0]
+            for r in c.execute(
+                "SELECT hrms_content_id FROM posts WHERE hrms_content_id != ''"
+            ).fetchall()
+        }
+    for item in items:
+        item["already_imported"] = item.get("id") in imported_ids
+    return {"configured": True, "total": len(items), "items": items}
+
+
+class HrmsImportRequest(BaseModel):
+    content_id: str = Field(min_length=1, max_length=120)
+    project_name: str = Field(default="HRMS Brand", max_length=80)
+    topic_title: str = Field(min_length=1, max_length=100)
+    caption_text: str = Field(default="", max_length=5000)
+    content_type: str = "Post"
+    schedule_date: str = ""
+    schedule_time: str = "18:00"
+    media_url: str = ""
+    company_id: int = 0
+    accounts: list[int] = Field(default_factory=list, max_length=50)
+    action: Literal["schedule", "draft", "now"] = "schedule"
+
+
+@router.post("/hrms/import")
+def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
+    base, _ = _hrms_config()
+    if b.action != "draft" and not b.accounts:
+        raise HTTPException(422, "Select at least one destination account.")
+
+    # Resolve or auto-create brand/company
+    with db(True) as c:
+        company_id = b.company_id
+        if not company_id:
+            brand_name = (b.project_name or "HRMS Brand").strip()[:80]
+            row = c.execute(
+                "SELECT id FROM companies WHERE fold(name)=fold(?)", (brand_name,)
+            ).fetchone()
+            if row:
+                company_id = row[0]
+            else:
+                company_id = c.execute(
+                    "INSERT INTO companies(name) VALUES(?)", (brand_name,)
+                ).lastrowid
+
+    # Compute due timestamp
+    if b.action == "now":
+        due = now()
+    else:
+        try:
+            date_part = (b.schedule_date or datetime.now().strftime("%Y-%m-%d")).split("T")[0]
+            dt = datetime.strptime(f"{date_part} {b.schedule_time}", "%Y-%m-%d %H:%M")
+            due = int(dt.timestamp())
+        except ValueError:
+            due = now() + 3600
+        if b.action == "schedule" and due <= now():
+            due = now() + 300
+
+    # Map HRMS content_type -> Planner kind
+    ct = (b.content_type or "Post").strip().lower()
+    mapped_kind: Literal["image", "reel", "story", "video", "text"]
+    if ct == "reel":
+        mapped_kind = "reel"
+    elif ct == "story":
+        mapped_kind = "story"
+    elif b.media_url.strip():
+        mapped_kind = "image"
+    else:
+        mapped_kind = "text"
+
+    media_id: str | None = None
+    if b.media_url.strip():
+        media_kind: Literal["", "image", "video", "story", "reel"] = (
+            "reel" if mapped_kind == "reel" else "story" if mapped_kind == "story" else ""
+        )
+        media_id, is_video = download_remote_media(
+            b.media_url,
+            base,
+            company_id,
+            b.accounts[0] if b.accounts else 0,
+            b.topic_title,
+            media_kind,
+        )
+        if is_video and mapped_kind == "image":
+            mapped_kind = "reel"
+
+    draft = b.action == "draft"
+    with db(True) as c:
+        for acc_id in b.accounts:
+            a = c.execute("SELECT * FROM accounts WHERE id=?", (acc_id,)).fetchone()
+            if not a:
+                raise HTTPException(422, "Selected account not found")
+            if not (a["enabled"] and bool(a["sandbox"]) != LIVE and (a["sandbox"] or a["token"])):
+                raise HTTPException(422, f"Reconnect or enable account {a['name']} first.")
+
+        post_id = c.execute(
+            """INSERT INTO posts(title,caption,kind,media,due,privacy,kids,owner,hrms_content_id)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            (
+                b.topic_title.strip(),
+                b.caption_text,
+                mapped_kind,
+                media_id,
+                due,
+                "private",
+                0,
+                u["id"],
+                b.content_id,
+            ),
+        ).lastrowid
+
+        c.executemany(
+            "INSERT INTO deliveries(post,account,status,updated) VALUES(?,?,?,?)",
+            [(post_id, acc_id, "draft" if draft else "scheduled", now()) for acc_id in b.accounts],
+        )
+
+    cache_del("workspace")
+    cache_bump("posts:v")
+    async_sync_mongo()
+    return {
+        "id": post_id,
+        "company_id": company_id,
+        "media_id": media_id,
+        "kind": mapped_kind,
+        "due": due,
+    }

@@ -32,6 +32,7 @@ import type { Scope, Account } from "../../types";
 export const pages = {
   calendar: "Calendar",
   media: "Media library",
+  hrms: "HRMS CC",
   dashboard: "Analytics",
   team: "Team access",
   logs: "Logs",
@@ -39,6 +40,7 @@ export const pages = {
 const icons = {
   calendar: CalendarDays,
   media: GalleryHorizontalEnd,
+  hrms: ListChecks,
   tasks: ListChecks,
   dashboard: ChartColumn,
   team: UsersRound,

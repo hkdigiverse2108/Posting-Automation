@@ -1,4 +1,6 @@
+from datetime import datetime
 import logging
+from os import getenv
 from threading import Event, Thread
 
 import httpx
@@ -105,6 +107,27 @@ def tick():
         delete_old_logs(cutoff)
         cache_bump("posts:v")
         async_sync_mongo()
+        if state in ("published", "simulated") and p.get("hrms_content_id"):
+            hrms_base = (getenv("HRMS_API_URL") or "").strip().rstrip("/")
+            hrms_key = (getenv("HRMS_INTERNAL_API_KEY") or "").strip()
+            if hrms_base and hrms_key:
+                try:
+                    from app.api.routes.hrms_sync import hrms_signed_headers
+
+                    cb_path = f"/internal/cc/{p['hrms_content_id']}/mark-published"
+                    with httpx.Client(timeout=httpx.Timeout(10, connect=4)) as hclient:
+                        hclient.post(
+                            f"{hrms_base}{cb_path}",
+                            headers=hrms_signed_headers("POST", cb_path, hrms_key),
+                            json={
+                                "instagram_link": str(remote) if str(remote).startswith("http") else "",
+                                "actual_posting_date": datetime.utcnow().strftime("%Y-%m-%d"),
+                                "approval_status": "Published",
+                                "note": f"Published on {a.get('network', '')} ({a.get('name', '')})",
+                            },
+                        )
+                except Exception:
+                    logging.exception("Failed to notify HRMS mark-published")
     finally:
         release_lock(lock_key)
     return True

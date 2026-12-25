@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api.routes import accounts, auth, logs, media, posts, subadmins, tasks
+from app.api.routes import accounts, auth, hrms_sync, logs, media, posts, subadmins, tasks
 from app.core.config import MAX_MB, SITE
 from app.db.database import db, init_db
 from app.db.mongo import ensure_indexes, hydrate_sqlite_from_mongo, sync_all_to_mongo
@@ -55,5 +55,5 @@ def health():
     return {"ok": True}
 
 
-for route in (auth, subadmins, tasks, accounts, media, posts, logs):
+for route in (auth, subadmins, tasks, accounts, media, posts, logs, hrms_sync):
     app.include_router(route.router)

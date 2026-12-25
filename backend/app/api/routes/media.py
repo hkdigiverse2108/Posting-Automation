@@ -107,6 +107,52 @@ def inspect_video(tmp, i):
     return w, h, duration
 
 
+def save_media_from_tmp(
+    tmp: Path,
+    i: str,
+    name: str,
+    video: bool,
+    company: int = 0,
+    account: int = 0,
+    title: str = "",
+    kind: Literal["", "image", "video", "story", "reel"] = "",
+):
+    dest = path({"id": i, "video": video})
+    if video:
+        with tmp.open("rb") as raw:
+            if raw.read(12)[4:8] != b"ftyp":
+                raise HTTPException(422, "Choose an MP4 video")
+        w, h, duration = inspect_video(tmp, i)
+        tmp.replace(dest)
+    else:
+        with Image.open(tmp, formats=["JPEG", "PNG", "WEBP"]) as img:
+            if img.width * img.height > 32000000:
+                raise HTTPException(422, "Image exceeds 32 megapixels")
+            img = ImageOps.exif_transpose(img).convert("RGBA")
+            rgb = Image.new("RGB", img.size, "white")
+            rgb.paste(img, mask=img.getchannel("A"))
+            rgb.thumbnail((4096, 4096))
+            rgb.save(dest, quality=92)
+            w, h = rgb.size
+            rgb.thumbnail((400, 400))
+            rgb.save(thumb(i), quality=84)
+            duration = 0
+    with db(True) as c:
+        c.execute(
+            "INSERT INTO media VALUES(?,?,?,?,?,?,?,?)",
+            (i, name, video, dest.stat().st_size, w, h, duration, now()),
+        )
+        if company or account or title or kind:
+            file_under(
+                c,
+                i,
+                video,
+                Filing(company=company, account=account, title=title, kind=kind),
+            )
+    async_sync_mongo()
+    return i
+
+
 @router.post("/media")
 def upload(
     file: UploadFile,
@@ -120,46 +166,15 @@ def upload(
     tmp = MEDIA / (i + ".tmp")
     name = Path(file.filename or "upload").name[:180]
     video = name.lower().endswith(".mp4")
-    dest = path({"id": i, "video": video})
     try:
         with tmp.open("wb") as f:
             while block := file.file.read(1024 * 1024):
                 f.write(block)
                 if f.tell() > MAX_MB * 1024**2:
                     raise HTTPException(413, f"Upload limit is {MAX_MB} MB")
-        if video:
-            with tmp.open("rb") as raw:
-                if raw.read(12)[4:8] != b"ftyp":
-                    raise HTTPException(422, "Choose an MP4 video")
-            w, h, duration = inspect_video(tmp, i)
-            tmp.replace(dest)
-        else:
-            with Image.open(tmp, formats=["JPEG", "PNG", "WEBP"]) as img:
-                if img.width * img.height > 32000000:
-                    raise HTTPException(422, "Image exceeds 32 megapixels")
-                img = ImageOps.exif_transpose(img).convert("RGBA")
-                rgb = Image.new("RGB", img.size, "white")
-                rgb.paste(img, mask=img.getchannel("A"))
-                rgb.thumbnail((4096, 4096))
-                rgb.save(dest, quality=92)
-                w, h = rgb.size
-                rgb.thumbnail((400, 400))
-                rgb.save(thumb(i), quality=84)
-                duration = 0
-        with db(True) as c:
-            c.execute(
-                "INSERT INTO media VALUES(?,?,?,?,?,?,?,?)",
-                (i, name, video, dest.stat().st_size, w, h, duration, now()),
-            )
-            if company or account or title or kind:
-                file_under(
-                    c,
-                    i,
-                    video,
-                    Filing(company=company, account=account, title=title, kind=kind),
-                )
+        save_media_from_tmp(tmp, i, name, video, company, account, title, kind)
     except Exception as exc:
-        dest.unlink(missing_ok=True)
+        path({"id": i, "video": video}).unlink(missing_ok=True)
         thumb(i).unlink(missing_ok=True)
         if isinstance(exc, HTTPException):
             raise

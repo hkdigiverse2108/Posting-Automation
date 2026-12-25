@@ -5,6 +5,7 @@ import Login from "../pages/Login";
 import Dashboard from "../pages/Dashboard";
 import SubAdmins from "../pages/SubAdmins";
 import Logs from "../pages/Logs";
+import HrmsSync from "../pages/HrmsSync";
 import CalendarPage from "../pages/CalendarPage";
 import Tasks from "../pages/Tasks";
 import MediaPage from "../pages/MediaPage";
@@ -159,6 +160,7 @@ function WorkspacePage() {
                 />
               )}
               {page === "dashboard" && <Dashboard />}
+              {page === "hrms" && <HrmsSync />}
               {page === "team" && <SubAdmins />}
               {page === "logs" && <Logs />}
               {!page && <p>Ask an administrator for module access.</p>}
