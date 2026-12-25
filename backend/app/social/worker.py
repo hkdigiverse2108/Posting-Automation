@@ -6,9 +6,11 @@ import httpx
 from app.core.config import LIVE, POLL
 from app.db.cache import acquire_lock, cache_bump, release_lock
 from app.db.database import db, q
-from app.db.mongo import async_sync_mongo
+from app.db.mongo import async_sync_mongo, delete_old_logs
 from app.social import ProviderError, now
 from app.social.publish import publish
+
+LOG_RETENTION_SECONDS = 14 * 86400
 
 
 def claim():
@@ -66,14 +68,41 @@ def tick():
             f"Unconfirmed response ({type(exc).__name__}). Check the destination before retrying.",
         )
     try:
-        q(
-            "UPDATE deliveries SET status=?,remote=?,error=?,updated=? WHERE id=? AND status='publishing'",
-            state,
-            str(remote),
-            error,
-            now(),
-            i,
-        )
+        ts = now()
+        cutoff = ts - LOG_RETENTION_SECONDS
+        with db(True) as c:
+            c.execute(
+                "UPDATE deliveries SET status=?,remote=?,error=?,updated=? WHERE id=? AND status='publishing'",
+                (state, str(remote), error, ts, i),
+            )
+            comp = c.execute(
+                "SELECT name FROM companies WHERE id=?",
+                (a["company"],),
+            ).fetchone()
+            company_name = comp["name"] if comp else ""
+            c.execute(
+                """INSERT INTO logs(
+                    delivery_id,post_id,post_title,kind,company_id,company_name,
+                    account_id,account_name,network,status,remote,error,created_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    i,
+                    p["id"],
+                    p.get("title", ""),
+                    p.get("kind", ""),
+                    a["company"],
+                    company_name,
+                    a["id"],
+                    a.get("name", ""),
+                    a.get("network", ""),
+                    state,
+                    str(remote),
+                    error,
+                    ts,
+                ),
+            )
+            c.execute("DELETE FROM logs WHERE created_at < ?", (cutoff,))
+        delete_old_logs(cutoff)
         cache_bump("posts:v")
         async_sync_mongo()
     finally:

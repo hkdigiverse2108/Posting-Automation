@@ -1,120 +1,291 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { RefreshCw, Search, AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { api } from "../services/api";
-import { Net, kinds, states, useHub } from "../modules/social/ui";
-import type { Post } from "../types";
+import { Net, State, platforms, states, useDelay, useHub } from "../modules/social/ui";
+import type { Network } from "../types";
+
+interface DeliveryLog {
+  id: number;
+  delivery_id: number | null;
+  post_id: number | null;
+  post_title: string;
+  kind: string;
+  company_id: number | null;
+  company_name: string;
+  account_id: number | null;
+  account_name: string;
+  network: Network | string;
+  status: string;
+  remote: string;
+  error: string;
+  created_at: number;
+}
+
+function formatDayHeading(ts: number): string {
+  const d = new Date(ts * 1000);
+  const now = new Date();
+  const todayStr = now.toDateString();
+  const yest = new Date(now);
+  yest.setDate(now.getDate() - 1);
+  if (d.toDateString() === todayStr) return "Today";
+  if (d.toDateString() === yest.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function formatClock(ts: number): string {
+  return new Date(ts * 1000).toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
 
 export default function Logs() {
   const { w } = useHub();
-  const [posts, setPosts] = useState<Post[]>([]);
+  const [items, setItems] = useState<DeliveryLog[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [networkFilter, setNetworkFilter] = useState("");
+  const [companyFilter, setCompanyFilter] = useState(0);
+  const [searchInput, setSearchInput] = useState("");
+  const search = useDelay(searchInput);
+
+  const load = () => {
+    setLoading(true);
+    setError("");
+    const params = new URLSearchParams();
+    if (statusFilter) params.set("status", statusFilter);
+    if (networkFilter) params.set("network", networkFilter);
+    if (companyFilter > 0) params.set("company", String(companyFilter));
+    if (search.trim()) params.set("search", search.trim());
+    const qs = params.toString();
+    api<{ total: number; items: DeliveryLog[] }>("/logs" + (qs ? "?" + qs : ""))
+      .then((res) => {
+        setItems(res.items || []);
+        setTotal(res.total || 0);
+      })
+      .catch((e) => setError((e as Error).message || "Failed to load logs"))
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
-    api("/posts?limit=500")
-      .then((res) => setPosts(Array.isArray(res) ? res : res.items || []))
-      .catch(() => setPosts([]))
-      .finally(() => setLoading(false));
-  }, []);
+    load();
+  }, [statusFilter, networkFilter, companyFilter, search]);
 
-  const rows = posts
-    .flatMap((p) =>
-      p.deliveries.map((d) => ({
-        id: `${p.id}-${d.account}`,
-        title: p.title,
-        kind: p.kind,
-        due: p.due,
-        account: w.accounts.find((a) => a.id === d.account),
-        status: d.status,
-        error: d.error,
-        remote: d.remote,
-      })),
-    )
-    .sort((a, b) => b.due - a.due);
+  const grouped = useMemo(() => {
+    const map = new Map<string, DeliveryLog[]>();
+    for (const item of items) {
+      const day = formatDayHeading(item.created_at);
+      const list = map.get(day) || [];
+      list.push(item);
+      map.set(day, list);
+    }
+    return Array.from(map.entries());
+  }, [items]);
 
   return (
     <div className="page">
       <div className="head">
         <div>
-          <h1>Publish Logs</h1>
-          <small>Delivery status, uploaded post IDs, and failure reasons</small>
+          <h1>Publishing Logs</h1>
+          <small>
+            Daily delivery history &amp; error details (automatically kept for 14 days · {total} total)
+          </small>
         </div>
+        <button type="button" className="chip" onClick={load} disabled={loading}>
+          <RefreshCw size={14} /> Refresh
+        </button>
       </div>
 
+      <div
+        className="card"
+        style={{
+          padding: "12px 14px",
+          marginBottom: "16px",
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "10px",
+          alignItems: "center",
+        }}
+      >
+        <div style={{ position: "relative", flex: "1 1 260px", minWidth: "200px" }}>
+          <Search
+            size={15}
+            style={{
+              position: "absolute",
+              left: "11px",
+              top: "50%",
+              transform: "translateY(-50%)",
+              opacity: 0.55,
+              pointerEvents: "none",
+            }}
+          />
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search post, brand, account, or error…"
+            style={{ paddingLeft: "34px", width: "100%" }}
+          />
+        </div>
+        <select
+          value={companyFilter}
+          onChange={(e) => setCompanyFilter(Number(e.target.value))}
+          style={{ width: "auto", minWidth: "150px", flex: "0 1 180px" }}
+        >
+          <option value={0}>All brands</option>
+          {w.companies.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={networkFilter}
+          onChange={(e) => setNetworkFilter(e.target.value)}
+          style={{ width: "auto", minWidth: "150px", flex: "0 1 170px" }}
+        >
+          <option value="">All platforms</option>
+          {(Object.keys(platforms) as Network[]).map((n) => (
+            <option key={n} value={n}>
+              {platforms[n]}
+            </option>
+          ))}
+        </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          style={{ width: "auto", minWidth: "150px", flex: "0 1 170px" }}
+        >
+          <option value="">All statuses</option>
+          <option value="published">Published</option>
+          <option value="simulated">Simulated</option>
+          <option value="failed">Failed</option>
+          <option value="review">Check delivery</option>
+        </select>
+      </div>
+
+      {error && (
+        <p className="err" role="alert">
+          {error}{" "}
+          <button type="button" onClick={load}>
+            Retry
+          </button>
+        </p>
+      )}
+
       {loading ? (
-        <p>Loading logs...</p>
-      ) : !rows.length ? (
+        <div className="stack" style={{ gap: "10px" }} aria-busy="true">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="skeleton" style={{ height: "72px", borderRadius: "12px" }} />
+          ))}
+        </div>
+      ) : grouped.length === 0 ? (
         <div
+          className="card"
           style={{
-            padding: "24px",
-            borderRadius: "14px",
-            border: "1px solid var(--line, #e2ddd5)",
-            background: "var(--card, #ffffff)",
+            padding: "40px 24px",
+            textAlign: "center",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: "6px",
           }}
         >
-          No publish logs yet.
+          <Clock size={30} style={{ opacity: 0.45, marginBottom: "4px" }} />
+          <p style={{ fontWeight: 600 }}>No publishing logs in the last 14 days</p>
+          <small>Logs appear here automatically whenever a post succeeds or fails.</small>
         </div>
       ) : (
-        <div className="stack" style={{ gap: "10px" }}>
-          {rows.map((r) => (
-            <div
-              key={r.id}
-              style={{
-                padding: "14px 16px",
-                borderRadius: "14px",
-                border: "1px solid var(--line, #e2ddd5)",
-                background: "var(--card, #ffffff)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "12px",
-                flexWrap: "wrap",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: "220px" }}>
-                {r.account && <Net n={r.account.network} />}
-                <div>
-                  <strong style={{ display: "block" }}>{r.title}</strong>
-                  <small style={{ opacity: 0.75 }}>
-                    {r.account?.name || "Channel"} · {kinds[r.kind]} ·{" "}
-                    {new Date(r.due * 1000).toLocaleString("en-IN", {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    })}
-                  </small>
-                </div>
+        <div className="stack" style={{ gap: "18px" }}>
+          {grouped.map(([day, dayLogs]) => (
+            <div key={day} className="stack" style={{ gap: "8px" }}>
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontSize: "13px", opacity: 0.75 }}>{day}</strong>
+                <small>{dayLogs.length} entries</small>
               </div>
+              {dayLogs.map((log) => {
+                const isError = log.status === "failed" || log.status === "review";
+                return (
+                  <div
+                    key={log.id}
+                    className="card"
+                    style={{
+                      padding: "14px 16px",
+                      borderLeft: `4px solid ${isError ? "#dc2626" : "#16a34a"}`,
+                    }}
+                  >
+                    <div
+                      className="row"
+                      style={{
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                      }}
+                    >
+                      <div className="row" style={{ alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                        {log.network in platforms && <Net n={log.network as Network} />}
+                        <strong>{log.post_title || `Post #${log.post_id ?? log.id}`}</strong>
+                        <small style={{ display: "inline" }}>
+                          {log.company_name ? `${log.company_name} · ` : ""}
+                          {log.account_name || "Account"}
+                          {log.kind ? ` · ${log.kind}` : ""}
+                        </small>
+                      </div>
+                      <div className="row" style={{ alignItems: "center", gap: "10px" }}>
+                        <State s={log.status in states ? log.status : "failed"} />
+                        <small>{formatClock(log.created_at)}</small>
+                      </div>
+                    </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-                {r.error && (
-                  <small style={{ color: "#b91c1c", maxWidth: "420px" }}>
-                    {r.error}
-                  </small>
-                )}
-                {!r.error && r.remote && (
-                  <small style={{ opacity: 0.7 }}>ID: {r.remote}</small>
-                )}
-                <span
-                  style={{
-                    padding: "4px 10px",
-                    borderRadius: "999px",
-                    fontSize: "12px",
-                    fontWeight: 600,
-                    background:
-                      r.status === "failed"
-                        ? "#fee2e2"
-                        : r.status === "published"
-                          ? "#dcfce7"
-                          : "var(--soft, #f4f1ea)",
-                    color:
-                      r.status === "failed"
-                        ? "#b91c1c"
-                        : r.status === "published"
-                          ? "#166534"
-                          : "inherit",
-                  }}
-                >
-                  {states[r.status] || r.status}
-                </span>
-              </div>
+                    {log.error ? (
+                      <div
+                        role="alert"
+                        style={{
+                          marginTop: "10px",
+                          padding: "8px 12px",
+                          borderRadius: "8px",
+                          background: "rgba(220, 38, 38, 0.08)",
+                          color: "#b91c1c",
+                          fontSize: "13px",
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: "8px",
+                        }}
+                      >
+                        <AlertCircle size={16} style={{ flexShrink: 0, marginTop: "2px" }} />
+                        <span>{log.error}</span>
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          marginTop: "8px",
+                          fontSize: "12px",
+                          opacity: 0.75,
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                        }}
+                      >
+                        <CheckCircle2 size={14} color="#16a34a" />
+                        <span>
+                          {log.remote
+                            ? `Delivered successfully (Remote ID: ${log.remote})`
+                            : "Completed successfully"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ))}
         </div>

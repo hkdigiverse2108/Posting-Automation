@@ -59,6 +59,17 @@ def delete_doc(collection: str, doc_id):
     mdb[collection].delete_one({"id": doc_id})
 
 
+def delete_old_logs(cutoff_ts: int):
+    """Remove delivery logs older than 14 days from MongoDB Atlas."""
+    mdb = get_mongo_db()
+    if mdb is None:
+        return
+    try:
+        mdb["logs"].delete_many({"created_at": {"$lt": cutoff_ts}})
+    except Exception:
+        pass
+
+
 def hydrate_sqlite_from_mongo(conn):
     """Hydrate empty local SQLite tables from MongoDB Atlas on startup."""
     mdb = get_mongo_db()
