@@ -5,6 +5,7 @@ import httpx
 
 from app.core.config import LIVE, POLL
 from app.db.database import db, q
+from app.db.mongo import async_sync_mongo
 from app.social import ProviderError, now
 from app.social.publish import publish
 
@@ -68,6 +69,7 @@ def tick():
         now(),
         i,
     )
+    async_sync_mongo()
     return True
 
 

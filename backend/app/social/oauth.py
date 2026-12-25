@@ -15,8 +15,9 @@ META = (
 PROVIDERS = {
     "facebook": (*META, "pages_show_list pages_read_engagement pages_manage_posts"),
     "instagram": (
-        *META,
-        "pages_show_list pages_read_engagement instagram_basic instagram_content_publish",
+        "https://www.instagram.com/oauth/authorize",
+        "https://api.instagram.com/oauth/access_token",
+        "instagram_business_basic,instagram_business_content_publish",
     ),
     "linkedin": (
         "https://www.linkedin.com/oauth/v2/authorization",
@@ -29,15 +30,23 @@ PROVIDERS = {
         "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly",
     ),
     "x": (
-        "https://x.com/i/oauth2/authorize",
-        "https://api.x.com/2/oauth2/token",
-        "tweet.read tweet.write users.read media.write offline.access",
+        "https://threads.net/oauth/authorize",
+        "https://graph.threads.net/oauth/access_token",
+        "threads_basic,threads_content_publish",
     ),
 }
 CALLBACK = SITE + "/api/connect/callback"
 
 
 def keys(n):
+    if n == "instagram":
+        ig_pair = (getenv("INSTAGRAM_CLIENT_ID"), getenv("INSTAGRAM_CLIENT_SECRET"))
+        if any(ig_pair):
+            return ig_pair
+    if n == "x":
+        th_pair = (getenv("THREADS_CLIENT_ID"), getenv("THREADS_CLIENT_SECRET"))
+        if any(th_pair):
+            return th_pair
     prefix = {"instagram": "META", "facebook": "META", "youtube": "GOOGLE"}.get(
         n, n.upper()
     )
@@ -63,18 +72,9 @@ def start(n, org, company, owner):
         redirect_uri=CALLBACK,
         state=state,
     )
-    if n in ("instagram", "facebook") and getenv("META_CONFIG_ID"):
+    if n == "facebook" and getenv("META_CONFIG_ID"):
         params["config_id"] = getenv("META_CONFIG_ID")
         params.pop("scope")
-    if n == "x":
-        params.update(
-            code_challenge=base64.urlsafe_b64encode(
-                hashlib.sha256(verifier.encode()).digest()
-            )
-            .decode()
-            .rstrip("="),
-            code_challenge_method="S256",
-        )
     if n == "youtube":
         params.update(access_type="offline", prompt="consent select_account")
     q("DELETE FROM flows WHERE expires<?", now())
@@ -90,12 +90,8 @@ def start(n, org, company, owner):
 
 def exchange(client, n, body):
     cid, secret = keys(n)
-    options = {}
-    if n == "x":
-        options["auth"] = (cid, secret)
-    else:
-        body.update(client_id=cid, client_secret=secret)
-    response = check(client.post(PROVIDERS[n][1], data=body, **options)).json()
+    body.update(client_id=cid, client_secret=secret)
+    response = check(client.post(PROVIDERS[n][1], data=body)).json()
     if "access_token" not in response:
         raise ProviderError("Token missing")
     return response
@@ -108,13 +104,39 @@ def discover(client, flow, code):
         body["code_verifier"] = flow["verifier"]
     data = exchange(client, n, body)
     token = data["access_token"]
-    if n in ("instagram", "facebook"):
+    if n == "instagram":
+        _, secret = keys("instagram")
+        long = check(
+            client.get(
+                "https://graph.instagram.com/access_token",
+                params=dict(
+                    grant_type="ig_exchange_token",
+                    client_secret=secret,
+                    access_token=token,
+                ),
+            )
+        ).json()
+        long_token = long.get("access_token", token)
+        expires = now() + int(long.get("expires_in", 5184000))
+        me = check(
+            client.get(
+                "https://graph.instagram.com/me",
+                params=dict(fields="user_id,username,profile_picture_url", access_token=long_token),
+            )
+        ).json()
+        yield (
+            str(me.get("user_id") or me["id"]),
+            me.get("username") or "Instagram",
+            {"access_token": long_token},
+            expires,
+            me.get("profile_picture_url", ""),
+        )
+        return
+    if n == "facebook":
         long = exchange(
             client, n, dict(grant_type="fb_exchange_token", fb_exchange_token=token)
         )
         fields = "id,name,access_token"
-        if n == "instagram":
-            fields += ",instagram_business_account{id,username}"
         params = dict(fields=fields, limit=100)
         for _ in range(20):
             pages = check(
@@ -125,13 +147,13 @@ def discover(client, flow, code):
                 )
             ).json()
             for p in pages["data"]:
-                info = p if n == "facebook" else p.get("instagram_business_account")
-                if info and p.get("access_token"):
+                if p.get("access_token"):
                     yield (
-                        info["id"],
-                        info.get("username") or p["name"],
+                        p["id"],
+                        p["name"],
                         {"access_token": p["access_token"]},
                         0,
+                        f"https://graph.facebook.com/{p['id']}/picture?type=normal",
                     )
             paging = pages.get("paging", {})
             if not paging.get("next"):
@@ -151,7 +173,8 @@ def discover(client, flow, code):
             part="snippet",
             mine="true",
         ).get("items", []):
-            yield channel["id"], channel["snippet"]["title"], data, expires
+            thumb = channel["snippet"].get("thumbnails", {}).get("default", {}).get("url", "")
+            yield channel["id"], channel["snippet"]["title"], data, expires, thumb
     elif n == "linkedin":
         user = get("https://api.linkedin.com/v2/userinfo")
         org = flow["org"]
@@ -160,10 +183,29 @@ def discover(client, flow, code):
             ("Page " + org if org else user.get("name", "LinkedIn member")),
             data,
             expires,
+            user.get("picture", ""),
         )
     elif n == "x":
-        user = get("https://api.x.com/2/users/me")["data"]
-        yield user["id"], "@" + user["username"], data, expires
+        _, secret = keys("x")
+        long = check(
+            client.get(
+                "https://graph.threads.net/access_token",
+                params=dict(
+                    grant_type="th_exchange_token",
+                    client_secret=secret,
+                    access_token=token,
+                ),
+            )
+        ).json()
+        long_token = long.get("access_token", token)
+        th_expires = now() + int(long.get("expires_in", 5184000))
+        user = check(
+            client.get(
+                "https://graph.threads.net/v1.0/me",
+                params=dict(fields="id,username", access_token=long_token),
+            )
+        ).json()
+        yield user["id"], "@" + user["username"], {"access_token": long_token}, th_expires
 
 
 def bearer(client, account):

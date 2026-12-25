@@ -13,6 +13,7 @@ from app.api.deps import editor, reader
 from app.core.config import MAX_MB, MEDIA, SECRET, SITE
 from app.db.database import db, q
 from app.db.library import Filing, browse, file_under, folders
+from app.db.mongo import async_sync_mongo
 from app.social import now
 
 router = APIRouter()
@@ -168,6 +169,7 @@ def upload(
         ) from exc
     finally:
         tmp.unlink(missing_ok=True)
+    async_sync_mongo()
     return fetch(i)
 
 
@@ -189,6 +191,7 @@ def remove(i: str, u=Depends(editor)):
         c.execute("DELETE FROM media WHERE id=?", (i,))
     path(m).unlink(missing_ok=True)
     thumb(i).unlink(missing_ok=True)
+    async_sync_mongo()
 
 
 @router.get("/library/folders")

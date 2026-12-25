@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import EmojiPicker, { EmojiStyle } from "emoji-picker-react";
 import {
   Images,
   Send,
@@ -10,6 +11,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { api } from "../../services/api";
+import { ConfirmModal } from "../../components/ui/ConfirmModal";
 import type { Scope, Post, Asset, Kind, CatalogFile } from "../../types";
 import { iso } from "../../common/date";
 import {
@@ -25,6 +27,7 @@ import {
   isCompatible,
   usable,
   editable,
+  platforms,
 } from "./ui";
 import { Customise, QuickTimes, zone, timestamp, type Settings } from "./Schedule";
 import { DatePicker, TimePicker, Select } from "./DateTimePicker";
@@ -56,12 +59,28 @@ export default function Composer({
   const { w, edit, notify } = useHub();
   const p = entry.post;
   const [custom, setCustom] = useState<Settings>({});
+  const [accountSettings, setAccountSettings] = useState<
+    Record<number, Record<string, string | boolean>>
+  >({});
+  const captionRef = useRef<HTMLTextAreaElement>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    onConfirm: () => void;
+  } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [folder, changeFolder] = useState<Scope>(scope);
   const [view, inspect] = useState(!!entry.view),
     [copy, duplicate] = useState(!!entry.copy),
     [library, pick] = useState(false),
-    [customerFilter, setCustomerFilter] = useState<number>(0);
+    [customerFilter, setCustomerFilter] = useState<number>(0),
+    [browseOpen, setBrowseOpen] = useState(false),
+    [browseQuery, setBrowseQuery] = useState(""),
+    [browseNetwork, setBrowseNetwork] = useState<string>("all");
   const init = new Date(Math.ceil((Date.now() + 900000) / 900000) * 900000);
   const [date, setDate] = useState(entry.date),
     [time, setTime] = useState(
@@ -152,16 +171,6 @@ export default function Composer({
       );
       if (action === "now" && !ids.length)
         throw Error("Choose at least one destination.");
-      if (
-        action === "now" &&
-        !confirm(
-          (w.live ? "Publish" : "Simulate") +
-          " now to " +
-          ids.length +
-          " account(s)?",
-        )
-      )
-        return;
       const updating = p && !copy;
       const r = await api(
         updating ? "/posts/" + p.id : "/posts",
@@ -243,12 +252,17 @@ export default function Composer({
               <button
                 disabled={busy || uploading}
                 onClick={() =>
-                  confirm(
-                    "Check that the post is absent on this account first. Retry now?",
-                  ) &&
-                  run(async () => {
-                    await api("/deliveries/" + d.id + "/retry", "POST");
-                    saved();
+                  setConfirmState({
+                    title: "Retry Delivery",
+                    message: "Check that the post is absent on this account first. Retry now?",
+                    confirmLabel: "Retry",
+                    onConfirm: () => {
+                      setConfirmState(null);
+                      run(async () => {
+                        await api("/deliveries/" + d.id + "/retry", "POST");
+                        saved();
+                      });
+                    },
                   })
                 }
               >
@@ -312,7 +326,7 @@ export default function Composer({
               <Net n={a.network} />
               <span className="truncate">{a.name}</span>
               <small>
-                {format(a.network, kind)}
+                {(accountSettings[a.id]?.postType as string) || format(a.network, kind)}
                 {custom[a.id]?.when &&
                   " · " + custom[a.id].when?.replace("T", " ")}
                 {custom[a.id]?.caption !== undefined && " · Custom caption"}
@@ -338,6 +352,29 @@ export default function Composer({
               {zone}
               {yt ? " · YouTube " + privacy : ""}
             </small>
+            {((p as { author?: string; created_by?: string }).author ||
+              (p as { created_by?: string }).created_by) && (
+              <div
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "4px 10px",
+                  borderRadius: "8px",
+                  background: "rgba(28, 25, 23, 0.06)",
+                  color: "var(--ink, #1c1917)",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  width: "fit-content",
+                }}
+              >
+                <span>Uploaded by:</span>
+                <span>
+                  {(p as { author?: string; created_by?: string }).author ||
+                    (p as { created_by?: string }).created_by}
+                </span>
+              </div>
+            )}
             {outputs}
             {error && <p className="err">{error}</p>}
           </section>
@@ -349,15 +386,21 @@ export default function Composer({
               <button
                 className="danger"
                 onClick={() =>
-                  confirm(
-                    "Remove this draft or cancel all scheduled deliveries?",
-                  ) &&
-                  run(async () => {
-                    await api(
-                      "/posts/" + p.id + "?revision=" + p.revision,
-                      "DELETE",
-                    );
-                    saved();
+                  setConfirmState({
+                    title: "Delete Post",
+                    message: "Remove this draft or cancel all scheduled deliveries?",
+                    confirmLabel: "Delete",
+                    danger: true,
+                    onConfirm: () => {
+                      setConfirmState(null);
+                      run(async () => {
+                        await api(
+                          "/posts/" + p.id + "?revision=" + p.revision,
+                          "DELETE",
+                        );
+                        saved();
+                      });
+                    },
                   })
                 }
               >
@@ -384,12 +427,146 @@ export default function Composer({
             )}
           </div>
         )}
+        <ConfirmModal
+          open={!!confirmState}
+          title={confirmState?.title || ""}
+          message={confirmState?.message || ""}
+          confirmLabel={confirmState?.confirmLabel || "Confirm"}
+          danger={confirmState?.danger}
+          onCancel={() => setConfirmState(null)}
+          onConfirm={() => confirmState?.onConfirm()}
+        />
       </Modal>
     );
+  function setAccSetting(id: number, key: string, val: string | boolean) {
+    setAccountSettings((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] || {}), [key]: val },
+    }));
+  }
+
+  function toUnicode(text: string, mode: "bold" | "italic" | "underline") {
+    if (mode === "underline") {
+      return [...text].map((ch) => (ch === " " || ch === "\n" ? ch : ch + "\u0332")).join("");
+    }
+    return [...text]
+      .map((ch) => {
+        const c = ch.charCodeAt(0);
+        if (mode === "bold") {
+          if (c >= 65 && c <= 90) return String.fromCodePoint(0x1d400 + (c - 65));
+          if (c >= 97 && c <= 122) return String.fromCodePoint(0x1d41a + (c - 97));
+          if (c >= 48 && c <= 57) return String.fromCodePoint(0x1d7ce + (c - 48));
+        } else {
+          if (c >= 65 && c <= 90) return String.fromCodePoint(0x1d434 + (c - 65));
+          if (c >= 97 && c <= 122) return c === 104 ? "\u210e" : String.fromCodePoint(0x1d44e + (c - 97));
+        }
+        return ch;
+      })
+      .join("");
+  }
+
+  function handleCaptionPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const html = e.clipboardData.getData("text/html");
+    if (!html) return;
+    e.preventDefault();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const walk = (node: Node, b = false, it = false, u = false): string => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        let t = node.textContent || "";
+        if (b) t = toUnicode(t, "bold");
+        else if (it) t = toUnicode(t, "italic");
+        if (u) t = toUnicode(t, "underline");
+        return t;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
+      const el = node as HTMLElement;
+      const tag = el.tagName.toLowerCase();
+      const st = el.getAttribute("style") || "";
+      const nb = b || tag === "b" || tag === "strong" || /font-weight:\s*(bold|[6-9]00)/i.test(st);
+      const ni = it || tag === "i" || tag === "em" || /font-style:\s*italic/i.test(st);
+      const nu = u || tag === "u" || /text-decoration[^;]*underline/i.test(st);
+      if (tag === "br") return "\n";
+      const inner = Array.from(el.childNodes).map((c) => walk(c, nb, ni, nu)).join("");
+      if (["p", "div", "li", "h1", "h2", "h3", "h4"].includes(tag) && inner) {
+        return inner + "\n";
+      }
+      return inner;
+    };
+    const formatted = walk(doc.body).replace(/\n+$/, "");
+    const el = captionRef.current;
+    const start = el?.selectionStart ?? caption.length;
+    const end = el?.selectionEnd ?? caption.length;
+    const next = caption.slice(0, start) + formatted + caption.slice(end);
+    setCaption(next);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(start + formatted.length, start + formatted.length);
+    });
+  }
+
+  function formatSelection(mode: "bold" | "italic" | "underline") {
+    const el = captionRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    if (start === end) return;
+    const selected = caption.slice(start, end);
+    let converted = selected;
+    if (mode === "underline") {
+      converted = [...selected].map((ch) => (ch === " " || ch === "\n" ? ch : ch + "\u0332")).join("");
+    } else {
+      const mapChar = (ch: string) => {
+        const c = ch.charCodeAt(0);
+        if (mode === "bold") {
+          if (c >= 65 && c <= 90) return String.fromCodePoint(0x1d400 + (c - 65));
+          if (c >= 97 && c <= 122) return String.fromCodePoint(0x1d41a + (c - 97));
+          if (c >= 48 && c <= 57) return String.fromCodePoint(0x1d7ce + (c - 48));
+        } else {
+          if (c >= 65 && c <= 90) return String.fromCodePoint(0x1d434 + (c - 65));
+          if (c >= 97 && c <= 122) return c === 104 ? "\u210e" : String.fromCodePoint(0x1d44e + (c - 97));
+        }
+        return ch;
+      };
+      converted = [...selected].map(mapChar).join("");
+    }
+    const next = caption.slice(0, start) + converted + caption.slice(end);
+    setCaption(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start, start + converted.length);
+    });
+  }
+
+  function insertEmoji(emoji: string) {
+    const el = captionRef.current;
+    const start = el?.selectionStart ?? caption.length;
+    const end = el?.selectionEnd ?? caption.length;
+    const next = caption.slice(0, start) + emoji + caption.slice(end);
+    setCaption(next);
+    setEmojiOpen(false);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
+  }
+
   return (
     <Modal
       title={p && !copy ? "Edit post" : copy ? "Duplicate post" : "Create post"}
-      close={done}
+      close={() =>
+        setConfirmState({
+          title: "Close Post",
+          message: "Close the post composer? Any unsaved changes will be lost.",
+          confirmLabel: "Close",
+          danger: true,
+          onConfirm: () => {
+            setConfirmState(null);
+            done();
+          },
+        })
+      }
       wide
     >
       <div className="split">
@@ -476,6 +653,14 @@ export default function Composer({
                     }
                   }}
                 />
+                <button
+                  type="button"
+                  className="outline"
+                  style={{ padding: "6px 12px", fontSize: "13px" }}
+                  onClick={() => setBrowseOpen(true)}
+                >
+                  Browse all
+                </button>
               </div>
             </div>
             {w.accounts.length > 5 && (
@@ -551,7 +736,49 @@ export default function Composer({
                               aria-pressed={ids.includes(a.id)}
                               onClick={() => toggle(a.id)}
                             >
-                              <Net n={a.network} />
+                              <span
+                                style={{
+                                  position: "relative",
+                                  width: "22px",
+                                  height: "22px",
+                                  borderRadius: "6px",
+                                  background: "var(--sand, #e7e2d8)",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  fontWeight: 700,
+                                  fontSize: "11px",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {(a as { avatar?: string }).avatar ? (
+                                  <img
+                                    src={(a as { avatar?: string }).avatar}
+                                    alt=""
+                                    style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "6px" }}
+                                  />
+                                ) : (
+                                  a.name[0]?.toUpperCase()
+                                )}
+                                <span
+                                  style={{
+                                    position: "absolute",
+                                    bottom: "-3px",
+                                    right: "-3px",
+                                    width: "12px",
+                                    height: "12px",
+                                    borderRadius: "999px",
+                                    background: "#fff",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
+                                    transform: "scale(0.75)",
+                                  }}
+                                >
+                                  <Net n={a.network} />
+                                </span>
+                              </span>
                               {a.name}
                               {ids.includes(a.id) && <Check />}
                               {invalid ? " · unavailable" : ""}
@@ -594,7 +821,18 @@ export default function Composer({
                 {media && (
                   <button
                     aria-label="Remove attachment"
-                    onClick={() => setMedia(undefined)}
+                    onClick={() =>
+                      setConfirmState({
+                        title: "Remove Media",
+                        message: "Remove this attached media from the post?",
+                        confirmLabel: "Remove",
+                        danger: true,
+                        onConfirm: () => {
+                          setConfirmState(null);
+                          setMedia(undefined);
+                        },
+                      })
+                    }
                   >
                     <Trash2 />
                   </button>
@@ -622,12 +860,345 @@ export default function Composer({
               </small>
             </span>
             <textarea
+              ref={captionRef}
               rows={4}
               placeholder="Write your content…"
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
+              onPaste={handleCaptionPaste}
             />
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "4px",
+                marginTop: "6px",
+                position: "relative",
+              }}
+            >
+              <button
+                type="button"
+                className="outline"
+                title="Bold (select text)"
+                onClick={() => formatSelection("bold")}
+                style={{ padding: "4px 9px", fontWeight: 800, fontSize: "13px" }}
+              >
+                B
+              </button>
+              <button
+                type="button"
+                className="outline"
+                title="Italic (select text)"
+                onClick={() => formatSelection("italic")}
+                style={{ padding: "4px 10px", fontStyle: "italic", fontWeight: 600, fontSize: "13px" }}
+              >
+                I
+              </button>
+              <button
+                type="button"
+                className="outline"
+                title="Underline (select text)"
+                onClick={() => formatSelection("underline")}
+                style={{ padding: "4px 9px", textDecoration: "underline", fontWeight: 600, fontSize: "13px" }}
+              >
+                U
+              </button>
+              <button
+                type="button"
+                className="outline"
+                title="Insert emoji"
+                onClick={() => setEmojiOpen((v) => !v)}
+                style={{ padding: "4px 8px", fontSize: "14px" }}
+              >
+                😊
+              </button>
+              {emojiOpen && (
+                <div
+                  style={{
+                    position: "absolute",
+                    bottom: "38px",
+                    left: 0,
+                    zIndex: 40,
+                    boxShadow: "0 10px 28px rgba(0,0,0,0.18)",
+                    borderRadius: "10px",
+                    overflow: "hidden",
+                  }}
+                >
+                  <EmojiPicker
+                    emojiStyle={EmojiStyle.NATIVE}
+                    previewConfig={{ showPreview: false }}
+                    onEmojiClick={(e) => insertEmoji(e.emoji)}
+                    width={340}
+                    height={330}
+                  />
+                </div>
+              )}
+            </div>
           </label>
+          {ids.length > 0 && (
+            <div
+              className="card"
+              style={{
+                marginTop: "10px",
+                padding: "0",
+                overflow: "hidden",
+                border: "1px solid rgba(28, 25, 23, 0.12)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((v) => !v)}
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "10px 14px",
+                  background: "rgba(217, 119, 6, 0.12)",
+                  border: "none",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  fontSize: "13px",
+                  color: "var(--ink, #1c1917)",
+                }}
+              >
+                <span>⚙ Settings (Customize by account)</span>
+                <span>{settingsOpen ? "▲" : "▼"}</span>
+              </button>
+              {settingsOpen && (
+                <div className="stack" style={{ padding: "12px 14px", gap: "14px" }}>
+                  {w.accounts.filter((a) => ids.includes(a.id)).map((acc) => {
+                    const s = accountSettings[acc.id] || {};
+                    return (
+                      <div
+                        key={acc.id}
+                        className="stack"
+                        style={{
+                          gap: "8px",
+                          paddingBottom: "12px",
+                          borderBottom: "1px solid rgba(28, 25, 23, 0.08)",
+                        }}
+                      >
+                        <div className="inline" style={{ gap: "8px" }}>
+                          <Net n={acc.network} />
+                          <b style={{ fontSize: "13px" }}>{acc.name}</b>
+                        </div>
+                        {acc.network === "facebook" && (
+                          <>
+                            <label>
+                              Post Type
+                              <select
+                                value={(s.postType as string) || "Post"}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "postType", e.target.value)
+                                }
+                              >
+                                <option value="Post">Post</option>
+                                <option value="Story">Story</option>
+                                <option value="Reel">Reel</option>
+                              </select>
+                            </label>
+                            <label>
+                              Embedded URL (only for text Post)
+                              <input
+                                placeholder="https://..."
+                                value={(s.embeddedUrl as string) || ""}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "embeddedUrl", e.target.value)
+                                }
+                              />
+                            </label>
+                            <label>
+                              Video Title (only for video Post)
+                              <input
+                                placeholder="Video title..."
+                                value={(s.videoTitle as string) || ""}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "videoTitle", e.target.value)
+                                }
+                              />
+                            </label>
+                          </>
+                        )}
+                        {acc.network === "instagram" && (
+                          <>
+                            <label>
+                              Post Type
+                              <select
+                                value={(s.postType as string) || "Post / Reel"}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "postType", e.target.value)
+                                }
+                              >
+                                <option value="Post / Reel">Post / Reel</option>
+                                <option value="Story">Story</option>
+                              </select>
+                            </label>
+                            <label>
+                              Collaborators (max 3, comma-separated)
+                              <input
+                                placeholder="@user1, @user2"
+                                value={(s.collaborators as string) || ""}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "collaborators", e.target.value)
+                                }
+                              />
+                            </label>
+                            <label className="inline" style={{ gap: "8px", cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                checked={!!s.trialReel}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "trialReel", e.target.checked)
+                                }
+                              />
+                              <span>Trial Reel (share only to non-followers first)</span>
+                            </label>
+                          </>
+                        )}
+                        {acc.network === "x" && (
+                          <label>
+                            Thread finisher
+                            <input
+                              placeholder="Optional closing reply for thread..."
+                              value={(s.finisher as string) || ""}
+                              onChange={(e) =>
+                                setAccSetting(acc.id, "finisher", e.target.value)
+                              }
+                            />
+                          </label>
+                        )}
+                        {acc.network === "linkedin" && (
+                          <div className="stack" style={{ gap: "10px" }}>
+                            <label className="inline" style={{ gap: "8px", cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                checked={!!s.carousel}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "carousel", e.target.checked)
+                                }
+                              />
+                              <span>Post as images carousel</span>
+                            </label>
+                            {!!s.carousel && (
+                              <label>
+                                Carousel slide name
+                                <input
+                                  placeholder="slides"
+                                  value={(s.carouselName as string) || ""}
+                                  onChange={(e) =>
+                                    setAccSetting(acc.id, "carouselName", e.target.value)
+                                  }
+                                />
+                              </label>
+                            )}
+                            <div
+                              className="card"
+                              style={{ padding: "10px 12px", background: "rgba(28, 25, 23, 0.02)" }}
+                            >
+                              <label
+                                className="bar"
+                                style={{ cursor: "pointer", marginBottom: s.autoComment ? "8px" : 0 }}
+                              >
+                                <span style={{ fontWeight: 600, fontSize: "13px" }}>
+                                  Add comments by a different account
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={!!s.autoComment}
+                                  onChange={(e) =>
+                                    setAccSetting(acc.id, "autoComment", e.target.checked)
+                                  }
+                                />
+                              </label>
+                              {!!s.autoComment && (
+                                <div className="stack" style={{ gap: "8px" }}>
+                                  <label>
+                                    Delay
+                                    <select
+                                      value={(s.commentDelay as string) || "Immediately"}
+                                      onChange={(e) =>
+                                        setAccSetting(acc.id, "commentDelay", e.target.value)
+                                      }
+                                    >
+                                      <option value="Immediately">Immediately</option>
+                                      <option value="5 minutes">5 minutes</option>
+                                      <option value="15 minutes">15 minutes</option>
+                                      <option value="1 hour">1 hour</option>
+                                    </select>
+                                  </label>
+                                  <label>
+                                    The comment to add to the post
+                                    <textarea
+                                      rows={2}
+                                      placeholder="Enter your comment here"
+                                      value={(s.commentText as string) || ""}
+                                      onChange={(e) =>
+                                        setAccSetting(acc.id, "commentText", e.target.value)
+                                      }
+                                    />
+                                  </label>
+                                </div>
+                              )}
+                            </div>
+                            <div
+                              className="card"
+                              style={{ padding: "10px 12px", background: "rgba(28, 25, 23, 0.02)" }}
+                            >
+                              <label
+                                className="bar"
+                                style={{ cursor: "pointer", marginBottom: s.autoRepost ? "8px" : 0 }}
+                              >
+                                <span style={{ fontWeight: 600, fontSize: "13px" }}>
+                                  Add Re-posters
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={!!s.autoRepost}
+                                  onChange={(e) =>
+                                    setAccSetting(acc.id, "autoRepost", e.target.checked)
+                                  }
+                                />
+                              </label>
+                              {!!s.autoRepost && (
+                                <label>
+                                  Delay
+                                  <select
+                                    value={(s.repostDelay as string) || "Immediately"}
+                                    onChange={(e) =>
+                                      setAccSetting(acc.id, "repostDelay", e.target.value)
+                                    }
+                                  >
+                                    <option value="Immediately">Immediately</option>
+                                    <option value="5 minutes">5 minutes</option>
+                                    <option value="15 minutes">15 minutes</option>
+                                    <option value="1 hour">1 hour</option>
+                                  </select>
+                                </label>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                        {acc.network === "youtube" && (
+                          <label>
+                            YouTube visibility
+                            <select
+                              value={privacy}
+                              onChange={(e) => setPrivacy(e.target.value)}
+                            >
+                              <option value="public">Public</option>
+                              <option value="unlisted">Unlisted</option>
+                              <option value="private">Private</option>
+                            </select>
+                          </label>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
           {yt && (
             <div className="stack">
               <label>
@@ -709,6 +1280,196 @@ export default function Composer({
           </div>
         </Modal>
       )}
+      {browseOpen && (
+        <Modal
+          title="Select companies & accounts"
+          close={() => setBrowseOpen(false)}
+        >
+          <div className="pad stack" style={{ gap: "14px" }}>
+            <input
+              placeholder="Search company, account, or platform…"
+              value={browseQuery}
+              onChange={(e) => setBrowseQuery(e.target.value)}
+            />
+            <div className="row" style={{ gap: "6px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={browseNetwork === "all" ? "primary" : "outline"}
+                style={{ padding: "4px 12px", fontSize: "12px", borderRadius: "999px" }}
+                onClick={() => setBrowseNetwork("all")}
+              >
+                All platforms
+              </button>
+              {Array.from(new Set(w.accounts.map((a) => a.network))).map((net) => (
+                <button
+                  key={net}
+                  type="button"
+                  className={browseNetwork === net ? "primary" : "outline"}
+                  style={{ padding: "4px 12px", fontSize: "12px", borderRadius: "999px" }}
+                  onClick={() => setBrowseNetwork(net)}
+                >
+                  {platforms[net] || net}
+                </button>
+              ))}
+            </div>
+            <div className="targets" style={{ maxHeight: "360px", overflowY: "auto" }}>
+              {w.companies.map((g) => {
+                const list = w.accounts.filter(
+                  (a) =>
+                    a.company === g.id &&
+                    (usable(a, w) || ids.includes(a.id)) &&
+                    (browseNetwork === "all" || a.network === browseNetwork) &&
+                    (g.name + " " + a.name + " " + (platforms[a.network] || a.network))
+                      .toLowerCase()
+                      .includes(browseQuery.toLowerCase()),
+                );
+                if (!list.length) return null;
+                const enabled = list
+                  .filter((a) => usable(a, w) && isCompatible(a.network, kind))
+                  .map((a) => a.id);
+                const allSelected =
+                  enabled.length > 0 && enabled.every((id) => ids.includes(id));
+                return (
+                  <div key={g.id} className="group">
+                    <div className="bar">
+                      <b>{g.name}</b>
+                      {enabled.length > 0 && (
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() =>
+                            setIds(
+                              allSelected
+                                ? ids.filter((id) => !enabled.includes(id))
+                                : Array.from(new Set([...ids, ...enabled])),
+                            )
+                          }
+                        >
+                          {allSelected ? "Clear" : "Select all"}
+                        </button>
+                      )}
+                    </div>
+                    <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
+                      {list.map((a) => {
+                        const ok = usable(a, w) && isCompatible(a.network, kind);
+                        const selected = ids.includes(a.id);
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            disabled={!ok}
+                            className={selected ? "primary" : "outline"}
+                            style={{
+                              padding: "6px 12px 6px 8px",
+                              fontSize: "13px",
+                              borderRadius: "999px",
+                              opacity: ok ? 1 : 0.5,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "8px",
+                            }}
+                            onClick={() =>
+                              setIds(
+                                selected
+                                  ? ids.filter((id) => id !== a.id)
+                                  : [...ids, a.id],
+                              )
+                            }
+                          >
+                            <span
+                              style={{
+                                position: "relative",
+                                width: "24px",
+                                height: "24px",
+                                borderRadius: "6px",
+                                background: "var(--sand, #e7e2d8)",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontWeight: 700,
+                                fontSize: "11px",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {(a as { avatar?: string }).avatar ? (
+                                <img
+                                  src={(a as { avatar?: string }).avatar}
+                                  alt=""
+                                  style={{
+                                    width: "100%",
+                                    height: "100%",
+                                    objectFit: "cover",
+                                    borderRadius: "6px",
+                                  }}
+                                />
+                              ) : (
+                                a.name[0]?.toUpperCase()
+                              )}
+                              <span
+                                style={{
+                                  position: "absolute",
+                                  bottom: "-3px",
+                                  right: "-3px",
+                                  width: "14px",
+                                  height: "14px",
+                                  borderRadius: "999px",
+                                  background: "#fff",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
+                                  transform: "scale(0.82)",
+                                }}
+                              >
+                                <Net n={a.network} />
+                              </span>
+                            </span>
+                            <span>{a.name}</span>
+                            {!usable(a, w) && (
+                              <small style={{ opacity: 0.75 }}>· unavailable</small>
+                            )}
+                            {selected && <Check size={14} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="bar">
+              <small>{ids.length} selected</small>
+              <div className="row" style={{ gap: "8px" }}>
+                {ids.length > 0 && (
+                  <button
+                    type="button"
+                    className="outline"
+                    onClick={() => setIds([])}
+                  >
+                    Clear all
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => setBrowseOpen(false)}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
+      <ConfirmModal
+        open={!!confirmState}
+        title={confirmState?.title || ""}
+        message={confirmState?.message || ""}
+        confirmLabel={confirmState?.confirmLabel || "Confirm"}
+        danger={confirmState?.danger}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => confirmState?.onConfirm()}
+      />
     </Modal>
   );
 }

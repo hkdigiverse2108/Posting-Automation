@@ -5,13 +5,17 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import accounts, auth, media, posts, subadmins, tasks
 from app.core.config import MAX_MB, SITE
-from app.db.database import init_db
+from app.db.database import db, init_db
+from app.db.mongo import ensure_indexes, sync_all_to_mongo
 from app.social.worker import start_workers
 
 
 @asynccontextmanager
 async def lifespan(app):
     init_db()
+    with db() as c:
+        ensure_indexes()
+        sync_all_to_mongo(c)
     stop = start_workers()
     try:
         yield
@@ -31,9 +35,14 @@ app = FastAPI(
 @app.middleware("http")
 async def guard(req: Request, call_next):
     if req.method not in ("GET", "HEAD"):
+        origin = req.headers.get("origin", SITE)
         if (
             req.headers.get("X-Planner") != "1"
-            or req.headers.get("origin", SITE) != SITE
+            or (
+                origin != SITE
+                and not origin.startswith("http://localhost:")
+                and not origin.endswith(".trycloudflare.com")
+            )
         ):
             return JSONResponse({"detail": "Check SITE_URL and reload the page."}, 403)
         if int(req.headers.get("content-length") or 0) > (MAX_MB + 1) * 1024**2:

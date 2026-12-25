@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import editor, reader
 from app.core.config import LIVE
 from app.db.database import db
+from app.db.mongo import async_sync_mongo
 from app.db.search import predicate
 from app.social import now
 
@@ -199,12 +200,16 @@ def move(i: int, b: Move, u=Depends(editor)):
 
 @router.post("/posts")
 def create(b: Post, u=Depends(editor)):
-    return save(b, u)
+    res = save(b, u)
+    async_sync_mongo()
+    return res
 
 
 @router.put("/posts/{i}")
 def update(i: int, b: Post, u=Depends(editor)):
-    return save(b, u, i)
+    res = save(b, u, i)
+    async_sync_mongo()
+    return res
 
 
 @router.delete("/posts/{i}")
@@ -212,6 +217,7 @@ def delete(i: int, revision: int, u=Depends(editor)):
     with db(True) as c:
         editable(c, i, revision)
         c.execute("DELETE FROM posts WHERE id=?", (i,))
+    async_sync_mongo()
 
 
 @router.post("/deliveries/{i}/retry")
@@ -290,7 +296,7 @@ def posts(
                 + " OR NOT EXISTS(SELECT 1 FROM deliveries WHERE post=p.id))"
             )
         where.append(clause)
-    base = " FROM posts p LEFT JOIN media m ON m.id=p.media WHERE " + " AND ".join(
+    base = " FROM posts p LEFT JOIN media m ON m.id=p.media LEFT JOIN users u ON u.id=p.owner WHERE " + " AND ".join(
         where
     )
     with db() as c:
@@ -301,7 +307,7 @@ def posts(
             "name": "fold(p.title),p.id",
         }[order]
         rows = c.execute(
-            "SELECT p.*,m.name filename,m.video,m.width,m.height,m.duration,m.size"
+            "SELECT p.*,COALESCE(u.name,'Admin') AS author,m.name filename,m.video,m.width,m.height,m.duration,m.size"
             + base
             + " ORDER BY "
             + sorting

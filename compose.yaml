@@ -1,12 +1,25 @@
 services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   api:
     build: ./backend
     env_file: ./backend/.env
     environment:
       DATA_DIR: /data
       DB_PATH: /data/planner.db
+      REDIS_URL: redis://redis:6379/0
     volumes:
       - planner_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 40s
     healthcheck:
@@ -14,6 +27,25 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  worker:
+    build: ./backend
+    env_file: ./backend/.env
+    command: ["python", "-c", "import time; from app.db.database import init_db; from app.social.worker import start_workers; init_db(); stop = start_workers(); print('Worker started'); [time.sleep(60) for _ in iter(int, 1)]"]
+    environment:
+      DATA_DIR: /data
+      DB_PATH: /data/planner.db
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - planner_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 40s
+
   web:
     build: ./frontend
     ports:
@@ -22,5 +54,6 @@ services:
       api:
         condition: service_healthy
     restart: unless-stopped
+
 volumes:
   planner_data:

@@ -683,3 +683,94 @@ main {
   display: grid;
   gap: 8px;
 }
+
+/* Postiz-style status corner badge on calendar cards */
+.postchip {
+  position: relative;
+  margin-top: 8px;
+}
+.postchip .status-dot {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  z-index: 2;
+  pointer-events: none;
+}
+.postchip .status-dot.published,
+.postchip .status-dot.simulated {
+  background: #16a34a;
+}
+.postchip .status-dot.failed {
+  background: #dc2626;
+}
+.postchip .status-dot.scheduled {
+  background: #d97706;
+}
+.postchip .status-dot.publishing,
+.postchip .status-dot.review {
+  background: #2563eb;
+}
+.postchip .status-dot.draft {
+  display: none;
+}
+.postchip.published,
+.postchip.simulated {
+  border: 1.5px solid #22c55e;
+}
+.postchip.failed {
+  border: 1.5px solid #ef4444;
+}
+.postchip.scheduled {
+  border: 1.5px solid #f59e0b;
+}
+.postchip.review,
+.postchip.publishing {
+  border: 1.5px solid #2563eb;
+}
+
+/* Almost full-screen Create Post modal */
+dialog.wide,
+.modal.wide {
+  width: 94vw !important;
+  max-width: 1380px !important;
+  height: 90vh !important;
+  max-height: 90vh !important;
+  display: flex;
+  flex-direction: column;
+}
+dialog.wide .split,
+.modal.wide .split {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  align-items: stretch;
+}
+dialog.wide .split > section,
+.modal.wide .split > section {
+  height: 100% !important;
+  max-height: none !important;
+  overflow-y: auto;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: flex-start !important;
+}
+dialog.wide .split > section > *,
+.modal.wide .split > section > * {
+  flex: 0 0 auto !important;
+}
+
+.dot.review,
+.dot.publishing {
+  background: #2563eb !important;
+}

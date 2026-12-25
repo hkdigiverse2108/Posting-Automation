@@ -130,7 +130,48 @@ export function DatePicker({
             }}
           >
             <strong style={{ fontSize: "14px" }}>
-              {MONTHS[viewMonth]} {viewYear}
+            <span style={{ display: "inline-flex", gap: "4px", alignItems: "center" }}>
+              <select
+                aria-label="Month"
+                value={viewMonth}
+                onChange={(e) => setViewMonth(Number(e.target.value))}
+                style={{
+                  border: "1px solid var(--line, #e2ddd5)",
+                  borderRadius: "6px",
+                  padding: "2px 4px",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  background: "var(--card, #fff)",
+                  color: "var(--ink, #1c1917)",
+                }}
+              >
+                {MONTHS.map((name, idx) => (
+                  <option key={name} value={idx}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Year"
+                value={viewYear}
+                onChange={(e) => setViewYear(Number(e.target.value))}
+                style={{
+                  border: "1px solid var(--line, #e2ddd5)",
+                  borderRadius: "6px",
+                  padding: "2px 4px",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  background: "var(--card, #fff)",
+                  color: "var(--ink, #1c1917)",
+                }}
+              >
+                {Array.from({ length: 16 }, (_, i) => 2020 + i).map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            </span>
             </strong>
             <div style={{ display: "flex", gap: "4px" }}>
               <button
@@ -384,14 +425,13 @@ export function Select({
   );
 }
 export function TimePicker({
-value,
+  value,
   onChange,
 }: {
   value: string;
   onChange: (v: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left?: number; right?: number; width?: number }>({ top: 0 });
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -402,17 +442,23 @@ value,
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  const [hStr, mStr] = (value || "18:00").split(":");
+  const h24 = Number(hStr) || 0;
+  const minute = Number(mStr) || 0;
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 || 12;
+
+  const setTime = (nextH12: number, nextMin: number, nextPeriod: "AM" | "PM") => {
+    let h = nextH12 % 12;
+    if (nextPeriod === "PM") h += 12;
+    onChange(`${pad(h)}:${pad(nextMin)}`);
+  };
+
   return (
     <div ref={ref} style={{ position: "relative" }}>
       <button
         type="button"
-        onClick={() => {
-          if (!open && ref.current) {
-            const r = ref.current.getBoundingClientRect();
-            setPos({ top: r.bottom + 6, left: r.left });
-          }
-          setOpen((o) => !o);
-        }}
+        onClick={() => setOpen((o) => !o)}
         style={{
           width: "100%",
           display: "flex",
@@ -439,47 +485,80 @@ value,
             top: "calc(100% + 6px)",
             left: 0,
             right: 0,
-            zIndex: 50,
-            maxHeight: "220px",
-            overflowY: "auto",
-            padding: "6px",
+            zIndex: 60,
+            padding: "8px",
             borderRadius: "14px",
             border: "1px solid var(--line, #e2ddd5)",
             background: "var(--card, #ffffff)",
             boxShadow: "0 12px 32px rgba(28, 25, 23, 0.14)",
-            display: "flex",
-            flexDirection: "column",
-            gap: "2px",
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr 1fr",
+            gap: "6px",
           }}
         >
-          {TIME_SLOTS.map((slot) => {
-            const selected = slot === value;
-            return (
+          <div style={{ maxHeight: "200px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
+            {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((hr) => (
               <button
-                key={slot}
+                key={hr}
                 type="button"
-                onClick={() => {
-                  onChange(slot);
-                  setOpen(false);
-                }}
+                onClick={() => setTime(hr, minute, period)}
                 style={{
-                  textAlign: "left",
-                  padding: "7px 10px",
+                  padding: "6px",
                   borderRadius: "8px",
                   border: "none",
-                  background: selected
-                    ? "var(--accent, #f5b841)"
-                    : "transparent",
-                  color: selected ? "#1c1917" : "inherit",
-                  fontWeight: selected ? 600 : 400,
+                  background: hr === h12 ? "var(--accent, #f5b841)" : "transparent",
+                  color: hr === h12 ? "#1c1917" : "inherit",
+                  fontWeight: hr === h12 ? 600 : 400,
                   fontSize: "13px",
                   cursor: "pointer",
                 }}
               >
-                {formatTimeLabel(slot)}
+                {pad(hr)}
               </button>
-            );
-          })}
+            ))}
+          </div>
+          <div style={{ maxHeight: "200px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
+            {Array.from({ length: 60 }, (_, min) => (
+              <button
+                key={min}
+                type="button"
+                onClick={() => setTime(h12, min, period)}
+                style={{
+                  padding: "6px",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: min === minute ? "var(--accent, #f5b841)" : "transparent",
+                  color: min === minute ? "#1c1917" : "inherit",
+                  fontWeight: min === minute ? 600 : 400,
+                  fontSize: "13px",
+                  cursor: "pointer",
+                }}
+              >
+                {pad(min)}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            {(["AM", "PM"] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setTime(h12, minute, p)}
+                style={{
+                  padding: "8px 6px",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: p === period ? "var(--accent, #f5b841)" : "var(--soft, #f8f6f2)",
+                  color: p === period ? "#1c1917" : "inherit",
+                  fontWeight: p === period ? 600 : 500,
+                  fontSize: "13px",
+                  cursor: "pointer",
+                }}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

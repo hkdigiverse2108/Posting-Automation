@@ -189,43 +189,63 @@ export function Customise({
                 <small>{platforms[a.network]}</small>
               </div>
               <div className="row">
-                <label className="inline">
-                  <input
-                    type="checkbox"
-                    checked={current.when !== undefined}
-                    onChange={(e) =>
-                      change({
-                        when: e.target.checked ? date + "T" + time : undefined,
-                      })
-                    }
-                  />
-                  Custom time
-                </label>
-                <label className="inline">
-                  <input
-                    type="checkbox"
-                    checked={current.caption !== undefined}
-                    onChange={(e) =>
-                      change({
-                        caption: e.target.checked ? caption : undefined,
-                      })
-                    }
-                  />
-                  Custom {story ? "notes" : "caption"}
-                </label>
+                <button
+                  type="button"
+                  className={current.when !== undefined ? "primary" : "outline"}
+                  style={{ padding: "4px 12px", fontSize: "12px", borderRadius: "999px" }}
+                  onClick={() =>
+                    change({
+                      when: current.when === undefined ? date + "T" + time : undefined,
+                    })
+                  }
+                >
+                  {current.when !== undefined ? "✓ Custom time" : "+ Custom time"}
+                </button>
+                <button
+                  type="button"
+                  className={current.caption !== undefined ? "primary" : "outline"}
+                  style={{ padding: "4px 12px", fontSize: "12px", borderRadius: "999px" }}
+                  onClick={() =>
+                    change({
+                      caption: current.caption === undefined ? caption : undefined,
+                    })
+                  }
+                >
+                  {current.caption !== undefined
+                    ? `✓ Custom ${story ? "notes" : "caption"}`
+                    : `+ Custom ${story ? "notes" : "caption"}`}
+                </button>
               </div>
-              {current.when !== undefined && (
-                <input
-                  aria-label={a.name + " date and time"}
-                  type="datetime-local"
-                  value={current.when}
-                  onChange={(e) => change({ when: e.target.value })}
-                />
-              )}
+              {current.when !== undefined && (() => {
+                const [whenDate = date, whenTime = time] = current.when.split("T");
+                return (
+                  <div className="pair">
+                    <label>
+                      Date
+                      <DatePicker
+                        value={whenDate}
+                        onChange={(d) => change({ when: `${d}T${whenTime}` })}
+                      />
+                    </label>
+                    <label>
+                      Time
+                      <TimePicker
+                        value={whenTime}
+                        onChange={(t) => change({ when: `${whenDate}T${t}` })}
+                      />
+                    </label>
+                  </div>
+                );
+              })()}
               {current.caption !== undefined && (
                 <textarea
                   rows={3}
                   aria-label={a.name + " caption"}
+                  placeholder={
+                    story
+                      ? `Custom notes for ${a.name}…`
+                      : `Custom caption for ${a.name}…`
+                  }
                   value={current.caption}
                   maxLength={5000}
                   onChange={(e) => change({ caption: e.target.value })}

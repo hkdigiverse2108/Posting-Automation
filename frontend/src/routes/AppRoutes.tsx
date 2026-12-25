@@ -4,6 +4,7 @@ import Sidebar, { Page, pages } from "../components/layout/Sidebar";
 import Login from "../pages/Login";
 import Dashboard from "../pages/Dashboard";
 import SubAdmins from "../pages/SubAdmins";
+import Logs from "../pages/Logs";
 import CalendarPage from "../pages/CalendarPage";
 import Tasks from "../pages/Tasks";
 import MediaPage from "../pages/MediaPage";
@@ -129,6 +130,21 @@ function WorkspacePage() {
               {error} <button onClick={reload}>Retry</button>
             </p>
           )}
+          {!ready && !error && (
+            <div
+              className="page"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                minHeight: "60vh",
+                color: "var(--muted, #78716c)",
+                fontSize: "14px",
+              }}
+            >
+              Loading workspace…
+            </div>
+          )}
           {ready && (
             <div className="page" key={page}>
               {page === "calendar" && (
@@ -152,6 +168,7 @@ function WorkspacePage() {
               )}
               {page === "dashboard" && <Dashboard />}
               {page === "team" && <SubAdmins />}
+              {page === "logs" && <Logs />}
               {!page && <p>Ask an administrator for module access.</p>}
             </div>
           )}

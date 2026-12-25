@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 from app.api.deps import admin, reader
 from app.core.config import LIVE, MAX_MB, NETWORKS
 from app.db.database import db, q
+from app.db.cache import cache_get, cache_set, cache_del
+from app.db.mongo import async_sync_mongo
 from app.social import now, seal, unseal
 from app.social.oauth import CALLBACK, discover, keys, start
 
@@ -32,16 +34,21 @@ class Update(Name):
 
 @router.get("/workspace")
 def workspace(u=Depends(reader)):
-    return dict(
+    cached = cache_get("workspace")
+    if cached is not None:
+        return cached
+    data = dict(
         companies=q("SELECT * FROM companies ORDER BY name")[0],
         accounts=q(
-            """SELECT id,name,network,company,enabled,sandbox,expires FROM accounts ORDER BY name"""
+            """SELECT id,name,network,company,enabled,sandbox,expires,COALESCE(avatar,'') as avatar FROM accounts ORDER BY name"""
         )[0],
         ready=[n for n in NETWORKS if all(keys(n))],
         live=LIVE,
         limit=MAX_MB,
         callback=CALLBACK,
     )
+    cache_set("workspace", data, ttl=30)
+    return data
 
 
 @router.post("/companies")
@@ -51,6 +58,8 @@ def add(b: Name, u=Depends(admin)):
     )[0]
     if not rows:
         raise HTTPException(409, "Company already exists")
+    cache_del("workspace")
+    async_sync_mongo()
     return rows[0]
 
 
@@ -62,6 +71,8 @@ def rename(i: int, b: Name, u=Depends(admin)):
         i,
     )[0]:
         raise HTTPException(409, "Company missing or duplicate name")
+    cache_del("workspace")
+    async_sync_mongo()
 
 
 @router.delete("/companies/{i}")
@@ -75,6 +86,8 @@ def remove(i: int, u=Depends(admin)):
         raise HTTPException(
             409, "Move all accounts and filed media out of this company first."
         )
+    cache_del("workspace")
+    async_sync_mongo()
 
 
 @router.put("/accounts/{i}")
@@ -104,6 +117,8 @@ def update(i: int, b: Update, u=Depends(admin)):
             "UPDATE accounts SET name=?,company=?,enabled=?,token=CASE WHEN ? THEN token ELSE NULL END WHERE id=?",
             (b.name.strip(), b.company, b.enabled, b.enabled, i),
         )
+    cache_del("workspace")
+    async_sync_mongo()
 
 
 @router.delete("/accounts/{i}")
@@ -116,8 +131,16 @@ def delete_account(i: int, u=Depends(admin)):
             raise HTTPException(
                 409, "Cancel pending deliveries or wait for them to finish first."
             )
-        c.execute("DELETE FROM deliveries WHERE account=?", (i,))
+        for (tbl,) in c.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name!='accounts'"
+        ).fetchall():
+            try:
+                c.execute(f"DELETE FROM {tbl} WHERE account=?", (i,))
+            except Exception:
+                pass
         c.execute("DELETE FROM accounts WHERE id=?", (i,))
+    cache_del("workspace")
+    async_sync_mongo()
 
 
 class Regroup(BaseModel):
@@ -135,6 +158,8 @@ def regroup(i: int, b: Regroup, u=Depends(admin)):
             (b.company, i, b.previous),
         ).rowcount:
             raise HTTPException(409, "Account changed. Refresh and try again.")
+    cache_del("workspace")
+    async_sync_mongo()
 
 
 @router.post("/connect")
@@ -219,12 +244,15 @@ def confirm(key: str, ids: list[str], u=Depends(admin)):
             ).fetchone()
         ):
             raise HTTPException(400, "Select accounts or reconnect")
-        for ext, name, tok, exp in data["items"]:
+        for ext, name, tok, exp, *rest in data["items"]:
             if ext not in ids:
                 continue
+            avatar = rest[0] if rest else ""
             c.execute(
-                """INSERT INTO accounts(company,network,name,external,token,expires,sandbox) VALUES(?,?,?,?,?,?,0)
-            ON CONFLICT(network,external) DO UPDATE SET token=excluded.token,expires=excluded.expires,enabled=1""",
-                (data["company"], data["network"], name, ext, seal(tok), exp),
+                """INSERT INTO accounts(company,network,name,external,token,expires,sandbox,avatar) VALUES(?,?,?,?,?,?,0,?)
+            ON CONFLICT(network,external) DO UPDATE SET token=excluded.token,expires=excluded.expires,avatar=excluded.avatar,enabled=1""",
+                (data["company"], data["network"], name, ext, seal(tok), exp, avatar),
             )
         c.execute("DELETE FROM flows WHERE id=?", (key,))
+    cache_del("workspace")
+    async_sync_mongo()

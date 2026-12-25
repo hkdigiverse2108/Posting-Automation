@@ -1,5 +1,7 @@
 import { api } from "../../services/api";
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
+import { createPortal } from "react-dom";
+import { ConfirmModal } from "../ui/ConfirmModal";
 import {
   CalendarDays,
   GalleryHorizontalEnd,
@@ -13,6 +15,7 @@ import {
   Search,
   X,
   Settings2,
+  FolderPlus,
   Link2,
   MoreVertical,
   Copy,
@@ -31,6 +34,7 @@ export const pages = {
   media: "Media library",
   dashboard: "Analytics",
   team: "Team access",
+  logs: "Logs",
 };
 const icons = {
   calendar: CalendarDays,
@@ -38,6 +42,7 @@ const icons = {
   tasks: ListChecks,
   dashboard: ChartColumn,
   team: UsersRound,
+  logs: ListChecks,
 };
 export type Page = keyof typeof pages;
 export default function Sidebar({
@@ -59,22 +64,58 @@ export default function Sidebar({
   const dragging = useRef<Account>();
   const [over, hover] = useState(0);
   const [menuId, setMenuId] = useState<number | null>(null);
-  async function moveAccount(company: number, name: string) {
+  useEffect(() => {
+    if (menuId === null) return;
+    const close = () => setMenuId(null);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [menuId]);
+  const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; left: number }>({
+    top: 0,
+    left: 0,
+  });
+  const [folderModal, setFolderModal] = useState(false);
+  const [folderName, setFolderName] = useState("");
+  const [renameFolderModal, setRenameFolderModal] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
+  const [sidebarConfirm, setSidebarConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    onConfirm: () => void;
+  } | null>(null);
+  const [renameModal, setRenameModal] = useState<{
+    account: NonNullable<typeof dragging.current>;
+    name: string;
+  } | null>(null);
+  const [groupModal, setGroupModal] = useState<{
+    account: NonNullable<typeof dragging.current>;
+    company: number;
+  } | null>(null);
+  const [deleteModal, setDeleteModal] = useState<NonNullable<
+    typeof dragging.current
+  > | null>(null);
+  const [moveModal, setMoveModal] = useState<{
+    account: NonNullable<typeof dragging.current>;
+    company: number;
+    name: string;
+  } | null>(null);
+
+  function moveAccount(company: number, name: string) {
     const a = dragging.current;
     dragging.current = undefined;
     hover(0);
-    if (
-      !a ||
-      a.company === company ||
-      !confirm(
-        "Move " +
-          a.name +
-          " to " +
-          name +
-          "? Its account files and post history will follow.",
-      )
-    )
-      return;
+    if (!a || a.company === company) return;
+    setMoveModal({ account: a, company, name });
+  }
+
+  async function confirmMove() {
+    if (!moveModal) return;
+    const { account: a, company, name } = moveModal;
+    setMoveModal(null);
     try {
       await api("/accounts/" + a.id + "/company", "PUT", {
         previous: a.company,
@@ -123,18 +164,32 @@ export default function Sidebar({
           <div className="bar kicker">
             Accounts{" "}
             {owner && (
-              <button
-                className="icon"
-                aria-label="Manage accounts"
-                onClick={() =>
-                  manage(
-                    w.accounts.find((a) => a.id === scope.account)?.company ||
-                      scope.company,
-                  )
-                }
-              >
-                <Settings2 />
-              </button>
+              <span style={{ display: "inline-flex", gap: "4px", alignItems: "center" }}>
+                <button
+                  className="icon"
+                  title="New folder"
+                  aria-label="New folder"
+                  onClick={() => {
+                    setFolderName("");
+                    setFolderModal(true);
+                  }}
+                >
+                  <FolderPlus />
+                </button>
+                <button
+                  className="icon"
+                  title="Manage accounts"
+                  aria-label="Manage accounts"
+                  onClick={() =>
+                    manage(
+                      w.accounts.find((a) => a.id === scope.account)?.company ||
+                        scope.company,
+                    )
+                  }
+                >
+                  <Settings2 />
+                </button>
+              </span>
             )}
           </div>
           {w.accounts.length > 3 && (
@@ -213,18 +268,33 @@ export default function Sidebar({
                       className={
                         "grow " + (scope.company === g.id ? "picked" : "")
                       }
-                      onClick={() => filter(g.id)}
+                      onClick={() => {
+                        filter(g.id);
+                        toggle((v) => v.filter((id) => id !== g.id));
+                      }}
                     >
                       <b className="truncate">{g.name}</b>
                     </button>
                     {owner && (
-                      <button
-                        className="icon"
-                        title="Add account"
-                        onClick={() => manage(g.id)}
-                      >
-                        <Plus />
-                      </button>
+                      <>
+                        <button
+                          className="icon"
+                          title="Rename folder"
+                          aria-label={"Rename " + g.name}
+                          onClick={() =>
+                            setRenameFolderModal({ id: g.id, name: g.name })
+                          }
+                        >
+                          <Pencil />
+                        </button>
+                        <button
+                          className="icon"
+                          title="Add account"
+                          onClick={() => manage(g.id)}
+                        >
+                          <Plus />
+                        </button>
+                      </>
                     )}
                   </div>
                   {!hidden &&
@@ -253,7 +323,55 @@ export default function Sidebar({
                           }
                           onClick={() => filter(0, a.id)}
                         >
-                          <Net n={a.network} />
+                          <span
+                            style={{
+                              position: "relative",
+                              width: "26px",
+                              height: "26px",
+                              borderRadius: "7px",
+                              background: "var(--sand, #e7e2d8)",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontWeight: 700,
+                              fontSize: "12px",
+                              color: "var(--ink, #1c1917)",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {(a as { avatar?: string }).avatar ? (
+                              <img
+                                src={(a as { avatar?: string }).avatar}
+                                alt=""
+                                style={{
+                                  width: "100%",
+                                  height: "100%",
+                                  objectFit: "cover",
+                                  borderRadius: "7px",
+                                }}
+                              />
+                            ) : (
+                              a.name[0]?.toUpperCase()
+                            )}
+                            <span
+                              style={{
+                                position: "absolute",
+                                bottom: "-3px",
+                                right: "-3px",
+                                width: "14px",
+                                height: "14px",
+                                borderRadius: "999px",
+                                background: "#fff",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
+                                transform: "scale(0.82)",
+                              }}
+                            >
+                              <Net n={a.network} />
+                            </span>
+                          </span>
                           <span className="truncate">{a.name}</span>
                           {!a.enabled && <small>Off</small>}
                         </button>
@@ -264,7 +382,18 @@ export default function Sidebar({
                             aria-label="Channel options"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setMenuId(menuId === a.id ? null : a.id);
+                              if (menuId === a.id) {
+                                setMenuId(null);
+                                return;
+                              }
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const nearBottom = window.innerHeight - rect.bottom < 230;
+                              setMenuPos(
+                                nearBottom
+                                  ? { bottom: window.innerHeight - rect.top + 4, left: rect.left }
+                                  : { top: rect.bottom + 4, left: rect.left },
+                              );
+                              setMenuId(a.id);
                             }}
                           >
                             <MoreVertical size={14} />
@@ -272,11 +401,13 @@ export default function Sidebar({
                         )}
                         {menuId === a.id && (
                           <div
+                            onMouseDown={(e) => e.stopPropagation()}
                             style={{
-                              position: "absolute",
-                              right: 0,
-                              top: "100%",
-                              zIndex: 60,
+                              position: "fixed",
+                              ...(menuPos.top !== undefined ? { top: menuPos.top } : {}),
+                              ...(menuPos.bottom !== undefined ? { bottom: menuPos.bottom } : {}),
+                              left: menuPos.left,
+                              zIndex: 9990,
                               minWidth: "185px",
                               padding: "6px",
                               borderRadius: "12px",
@@ -311,17 +442,9 @@ export default function Sidebar({
                             </button>
                             <button
                               type="button"
-                              onClick={async () => {
+                              onClick={() => {
                                 setMenuId(null);
-                                const next = prompt("Rename channel", a.name)?.trim();
-                                if (!next || next === a.name) return;
-                                await api("/accounts/" + a.id, "PUT", {
-                                  name: next,
-                                  company: a.company,
-                                  enabled: !!a.enabled,
-                                });
-                                reload();
-                                notify("Channel renamed");
+                                setRenameModal({ account: a, name: a.name });
                               }}
                               style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 10px", borderRadius: "8px", border: "none", background: "transparent", cursor: "pointer", fontSize: "13px", textAlign: "left" }}
                             >
@@ -329,22 +452,9 @@ export default function Sidebar({
                             </button>
                             <button
                               type="button"
-                              onClick={async () => {
+                              onClick={() => {
                                 setMenuId(null);
-                                const target = prompt(
-                                  "Move to company (" +
-                                    w.companies.map((c) => `${c.id}:${c.name}`).join(", ") +
-                                    ")",
-                                  String(a.company),
-                                );
-                                const cid = Number(target);
-                                if (!cid || cid === a.company) return;
-                                await api("/accounts/" + a.id + "/company", "PUT", {
-                                  previous: a.company,
-                                  company: cid,
-                                });
-                                reload();
-                                notify("Channel moved");
+                                setGroupModal({ account: a, company: a.company });
                               }}
                               style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 10px", borderRadius: "8px", border: "none", background: "transparent", cursor: "pointer", fontSize: "13px", textAlign: "left" }}
                             >
@@ -352,15 +462,24 @@ export default function Sidebar({
                             </button>
                             <button
                               type="button"
-                              onClick={async () => {
+                              onClick={() => {
                                 setMenuId(null);
-                                await api("/accounts/" + a.id, "PUT", {
-                                  name: a.name,
-                                  company: a.company,
-                                  enabled: !a.enabled,
+                                setSidebarConfirm({
+                                  title: a.enabled ? "Disable Channel" : "Enable Channel",
+                                  message: `${a.enabled ? "Disable" : "Enable"} ${a.name}?`,
+                                  confirmLabel: a.enabled ? "Disable" : "Enable",
+                                  danger: !!a.enabled,
+                                  onConfirm: async () => {
+                                    setSidebarConfirm(null);
+                                    await api("/accounts/" + a.id, "PUT", {
+                                      name: a.name,
+                                      company: a.company,
+                                      enabled: !a.enabled,
+                                    });
+                                    reload();
+                                    notify(a.enabled ? "Channel disabled" : "Channel enabled");
+                                  },
                                 });
-                                reload();
-                                notify(a.enabled ? "Channel disabled" : "Channel enabled");
                               }}
                               style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 10px", borderRadius: "8px", border: "none", background: "transparent", cursor: "pointer", fontSize: "13px", textAlign: "left" }}
                             >
@@ -369,12 +488,9 @@ export default function Sidebar({
                             </button>
                             <button
                               type="button"
-                              onClick={async () => {
+                              onClick={() => {
                                 setMenuId(null);
-                                if (!confirm(`Delete ${a.name}?`)) return;
-                                await api("/accounts/" + a.id, "DELETE");
-                                reload();
-                                notify("Channel deleted");
+                                setDeleteModal(a);
                               }}
                               style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 10px", borderRadius: "8px", border: "none", background: "transparent", cursor: "pointer", fontSize: "13px", textAlign: "left", color: "#b91c1c" }}
                             >
@@ -430,6 +546,366 @@ export default function Sidebar({
           <LogOut />
         </button>
       </div>
+      {(folderModal || renameFolderModal || moveModal || renameModal || groupModal || deleteModal) &&
+        createPortal(
+          <>
+            {folderModal && (
+              <div
+                className="overlay"
+                style={{ zIndex: 9999 }}
+                onClick={() => setFolderModal(false)}
+              >
+          <div
+            className="card"
+            style={{ width: "360px", maxWidth: "90vw", padding: "20px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bar" style={{ marginBottom: "12px" }}>
+              <h3 style={{ margin: 0 }}>New Folder</h3>
+              <button className="icon" onClick={() => setFolderModal(false)}>
+                <X />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!folderName.trim()) return;
+                try {
+                  await api("/companies", "POST", { name: folderName.trim() });
+                  setFolderModal(false);
+                  reload();
+                  notify("Folder created");
+                } catch (err) {
+                  notify((err as Error).message);
+                }
+              }}
+            >
+              <input
+                autoFocus
+                placeholder="Enter folder name..."
+                value={folderName}
+                onChange={(e) => setFolderName(e.target.value)}
+                style={{ width: "100%", marginBottom: "16px" }}
+              />
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => setFolderModal(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={!folderName.trim()}>
+                  Create Folder
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {moveModal && (
+        <div
+          className="overlay"
+          style={{ zIndex: 100 }}
+          onClick={() => setMoveModal(null)}
+        >
+          <div
+            className="card"
+            style={{ width: "380px", maxWidth: "90vw", padding: "20px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bar" style={{ marginBottom: "10px" }}>
+              <h3 style={{ margin: 0 }}>Move Account</h3>
+              <button className="icon" onClick={() => setMoveModal(null)}>
+                <X />
+              </button>
+            </div>
+            <p style={{ margin: "0 0 18px", color: "var(--muted)" }}>
+              Move <b>{moveModal.account.name}</b> to <b>{moveModal.name}</b>? Its
+              account files and post history will follow.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <button
+                type="button"
+                className="outline"
+                onClick={() => setMoveModal(null)}
+              >
+                Cancel
+              </button>
+              <button type="button" onClick={confirmMove}>
+                Move Account
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {renameModal && (
+        <div
+          className="overlay"
+          style={{ zIndex: 100 }}
+          onClick={() => setRenameModal(null)}
+        >
+          <div
+            className="card"
+            style={{ width: "360px", maxWidth: "90vw", padding: "20px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bar" style={{ marginBottom: "12px" }}>
+              <h3 style={{ margin: 0 }}>Rename Channel</h3>
+              <button className="icon" onClick={() => setRenameModal(null)}>
+                <X />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const next = renameModal.name.trim();
+                if (!next || next === renameModal.account.name) {
+                  setRenameModal(null);
+                  return;
+                }
+                try {
+                  await api("/accounts/" + renameModal.account.id, "PUT", {
+                    name: next,
+                    company: renameModal.account.company,
+                    enabled: !!renameModal.account.enabled,
+                  });
+                  setRenameModal(null);
+                  reload();
+                  notify("Channel renamed");
+                } catch (err) {
+                  notify((err as Error).message);
+                }
+              }}
+            >
+              <input
+                autoFocus
+                value={renameModal.name}
+                onChange={(e) =>
+                  setRenameModal({ ...renameModal, name: e.target.value })
+                }
+                style={{ width: "100%", marginBottom: "16px" }}
+              />
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => setRenameModal(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={!renameModal.name.trim()}>
+                  Save
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {groupModal && (
+        <div
+          className="overlay"
+          style={{ zIndex: 100 }}
+          onClick={() => setGroupModal(null)}
+        >
+          <div
+            className="card"
+            style={{ width: "360px", maxWidth: "90vw", padding: "20px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bar" style={{ marginBottom: "12px" }}>
+              <h3 style={{ margin: 0 }}>Move to Folder</h3>
+              <button className="icon" onClick={() => setGroupModal(null)}>
+                <X />
+              </button>
+            </div>
+            <p style={{ margin: "0 0 12px", color: "var(--muted)", fontSize: "13px" }}>
+              Choose a folder for <b>{groupModal.account.name}</b>:
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "16px" }}>
+              {w.companies.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={groupModal.company === c.id ? "" : "outline"}
+                  style={{ justifyContent: "flex-start" }}
+                  onClick={() => setGroupModal({ ...groupModal, company: c.id })}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <button
+                type="button"
+                className="outline"
+                onClick={() => setGroupModal(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={groupModal.company === groupModal.account.company}
+                onClick={async () => {
+                  try {
+                    await api("/accounts/" + groupModal.account.id + "/company", "PUT", {
+                      previous: groupModal.account.company,
+                      company: groupModal.company,
+                    });
+                    setGroupModal(null);
+                    reload();
+                    notify("Channel moved");
+                  } catch (err) {
+                    notify((err as Error).message);
+                  }
+                }}
+              >
+                Move
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {deleteModal && (
+        <div
+          className="overlay"
+          style={{ zIndex: 100 }}
+          onClick={() => setDeleteModal(null)}
+        >
+          <div
+            className="card"
+            style={{ width: "360px", maxWidth: "90vw", padding: "20px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bar" style={{ marginBottom: "10px" }}>
+              <h3 style={{ margin: 0 }}>Delete Channel</h3>
+              <button className="icon" onClick={() => setDeleteModal(null)}>
+                <X />
+              </button>
+            </div>
+            <p style={{ margin: "0 0 18px", color: "var(--muted)" }}>
+              Delete <b>{deleteModal.name}</b>? This cannot be undone.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <button
+                type="button"
+                className="outline"
+                onClick={() => setDeleteModal(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                style={{ background: "#dc2626", borderColor: "#dc2626", color: "#fff" }}
+                onClick={async () => {
+                  try {
+                    await api("/accounts/" + deleteModal.id, "DELETE");
+                    setDeleteModal(null);
+                    reload();
+                    notify("Channel deleted");
+                  } catch (err) {
+                    notify((err as Error).message);
+                  }
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+            {renameFolderModal && (
+              <div
+                className="overlay"
+                style={{ zIndex: 9999 }}
+                onClick={() => setRenameFolderModal(null)}
+              >
+                <div
+                  className="card"
+                  style={{ width: "360px", maxWidth: "90vw", padding: "20px" }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="bar" style={{ marginBottom: "12px" }}>
+                    <h3 style={{ margin: 0 }}>Rename Folder</h3>
+                    <button
+                      className="icon"
+                      onClick={() => setRenameFolderModal(null)}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const next = renameFolderModal.name.trim();
+                      if (!next) return;
+                      const id = renameFolderModal.id;
+                      setSidebarConfirm({
+                        title: "Confirm Rename Folder",
+                        message: `Rename this folder to "${next}"?`,
+                        confirmLabel: "Rename",
+                        onConfirm: async () => {
+                          setSidebarConfirm(null);
+                          try {
+                            await api("/companies/" + id, "PUT", { name: next });
+                            setRenameFolderModal(null);
+                            reload();
+                            notify("Folder renamed");
+                          } catch (err) {
+                            notify((err as Error).message);
+                          }
+                        },
+                      });
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      value={renameFolderModal.name}
+                      onChange={(e) =>
+                        setRenameFolderModal({
+                          ...renameFolderModal,
+                          name: e.target.value,
+                        })
+                      }
+                      style={{ width: "100%", marginBottom: "16px" }}
+                    />
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "flex-end",
+                        gap: "8px",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="outline"
+                        onClick={() => setRenameFolderModal(null)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!renameFolderModal.name.trim()}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
+          </>,
+          document.body,
+        )}
+      <ConfirmModal
+        open={!!sidebarConfirm}
+        title={sidebarConfirm?.title || ""}
+        message={sidebarConfirm?.message || ""}
+        confirmLabel={sidebarConfirm?.confirmLabel || "Confirm"}
+        danger={sidebarConfirm?.danger}
+        onCancel={() => setSidebarConfirm(null)}
+        onConfirm={() => sidebarConfirm?.onConfirm()}
+      />
     </aside>
   );
 }

@@ -11,6 +11,10 @@ import {
   CalendarSearch,
   Globe2,
   FlaskConical,
+  BarChart2,
+  Eye,
+  Copy,
+  Trash2,
 } from "lucide-react";
 import type { Post, Scope, Workspace } from "../types";
 import { MovePost, QuickTimes, zone } from "../modules/social/Schedule";
@@ -18,6 +22,7 @@ import { iso } from "../common/date";
 import { api } from "../services/api";
 import Composer, { Entry } from "../modules/social/Composer";
 import { DatePicker, Select } from "../modules/social/DateTimePicker";
+import { ConfirmModal } from "../components/ui/ConfirmModal";
 import {
   Net,
   State,
@@ -74,7 +79,11 @@ export default function CalendarPage({
   scope: Scope;
   clear: () => void;
 }) {
-  const { w, edit, owner, manage } = useHub();
+  const { w, edit, owner, manage, notify } = useHub();
+  const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
+  const [hoveredPost, setHoveredPost] = useState<number | null>(null);
+  const [statsPost, setStatsPost] = useState<Post | null>(null);
+  const [deletePost, setDeletePost] = useState<Post | null>(null);
   const [focus, go] = useState(() =>
       initial ? iso(new Date(initial * 1000)) : today(),
     ),
@@ -492,11 +501,122 @@ export default function CalendarPage({
                       </button>
                     )}
                   </div>
-                  {list.slice(0, max).map((p) => {
+                  {(expandedDays[key] ? list : list.slice(0, max)).map((p) => {
                     const Icon = kindIcons[p.kind];
+                    const ch = w.accounts.find((a) => a.id === p.deliveries[0]?.account);
                     return (
-                      <button
+                      <div
                         key={p.id}
+                        style={{ position: "relative" }}
+                        onMouseEnter={() => setHoveredPost(p.id)}
+                        onMouseLeave={() => setHoveredPost(null)}
+                      >
+                        {hoveredPost === p.id && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                              position: "absolute",
+                              top: "-12px",
+                              left: "50%",
+                              transform: "translateX(-50%)",
+                              zIndex: 20,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: "6px",
+                              padding: "3px 10px",
+                              borderRadius: "999px",
+                              background: "#fffdf9",
+                              boxShadow: "0 4px 12px rgba(28, 25, 23, 0.14)",
+                              border: "1px solid rgba(28, 25, 23, 0.12)",
+                              color: "var(--ink, #1c1917)",
+                            }}
+                          >
+                            <button
+                              type="button"
+                              title="Open Post"
+                              onClick={() => {
+                                const d = p.deliveries.find((x) => x.remote);
+                                const acc = d ? w.accounts.find((a) => a.id === d.account) : undefined;
+                                if (d?.remote) {
+                                  if (/^https?:\/\//.test(d.remote)) {
+                                    window.open(d.remote, "_blank", "noopener,noreferrer");
+                                    return;
+                                  }
+                                  if (acc?.network === "facebook") {
+                                    const [pid, postId] = d.remote.split("_");
+                                    window.open(
+                                      postId
+                                        ? `https://www.facebook.com/${pid}/posts/${postId}`
+                                        : `https://www.facebook.com/${d.remote}`,
+                                      "_blank",
+                                      "noopener,noreferrer",
+                                    );
+                                    return;
+                                  }
+                                  if (acc?.network === "youtube") {
+                                    window.open(`https://www.youtube.com/watch?v=${d.remote}`, "_blank", "noopener,noreferrer");
+                                    return;
+                                  }
+                                  if (acc?.network === "x") {
+                                    window.open(`https://x.com/i/web/status/${d.remote}`, "_blank", "noopener,noreferrer");
+                                    return;
+                                  }
+                                  if (acc?.network === "linkedin") {
+                                    window.open(`https://www.linkedin.com/feed/update/${d.remote}`, "_blank", "noopener,noreferrer");
+                                    return;
+                                  }
+                                }
+                                show(p);
+                              }}
+                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
+                            >
+                              <Globe2 size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              title="Post Statistics"
+                              onClick={() => setStatsPost(p)}
+                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
+                            >
+                              <BarChart2 size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              title="Preview"
+                              onClick={() => show(p)}
+                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
+                            >
+                              <Eye size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              title="Duplicate"
+                              onClick={() =>
+                                compose({
+                                  date: iso(new Date(p.due * 1000)),
+                                  time: new Date(p.due * 1000).toTimeString().slice(0, 5),
+                                  post: p,
+                                  copy: true,
+                                })
+                              }
+                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
+                            >
+                              <Copy size={13} />
+                            </button>
+                            {edit && (
+                              <button
+                                type="button"
+                                title="Delete"
+                                onClick={() => setDeletePost(p)}
+                                style={{ background: "none", border: "none", color: "#f87171", cursor: "pointer", padding: "2px", display: "flex" }}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      <button
                         draggable={edit && editable(p)}
                         onDragStart={(e) => {
                           if (!edit || !editable(p)) {
@@ -526,9 +646,42 @@ export default function CalendarPage({
                           states[statusOf(p)]
                         }
                       >
+                        <span
+                          className={"status-dot " + statusOf(p)}
+                          title={states[statusOf(p)]}
+                        >
+                          {statusOf(p) === "published" || statusOf(p) === "simulated"
+                            ? "✓"
+                            : statusOf(p) === "failed"
+                            ? "!"
+                            : statusOf(p) === "scheduled"
+                            ? "◷"
+                            : statusOf(p) === "review" || statusOf(p) === "publishing"
+                            ? "⋯"
+                            : ""}
+                        </span>
                         <div className="inline">
                           <Icon />
                           <span>{clock(p)}</span>
+                          {ch && (() => {
+                            const folder = w.companies.find((c) => c.id === ch.company)?.name;
+                            return folder ? (
+                              <span
+                                className="truncate"
+                                style={{
+                                  fontSize: "10.5px",
+                                  fontWeight: 700,
+                                  padding: "1px 6px",
+                                  borderRadius: "999px",
+                                  background: "rgba(28, 25, 23, 0.08)",
+                                  color: "var(--ink, #1c1917)",
+                                  maxWidth: "90px",
+                                }}
+                              >
+                                {folder}
+                              </span>
+                            ) : null;
+                          })()}
                           <Badges p={p} w={w} />
                         </div>
                         <div className="inline">
@@ -542,7 +695,21 @@ export default function CalendarPage({
                           )}
                           <b className="truncate">{p.title}</b>
                         </div>
+                        {ch && (
+                          <small
+                            className="truncate"
+                            style={{
+                              color: "var(--ink, #1c1917)",
+                              opacity: 0.85,
+                              fontSize: "11.5px",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {ch.name}
+                          </small>
+                        )}
                       </button>
+                      </div>
                     );
                   })}
                   {edit && view === "Week" && (
@@ -552,8 +719,15 @@ export default function CalendarPage({
                     />
                   )}
                   {list.length > max && (
-                    <button className="link more" onClick={drill}>
-                      +{list.length - max} more
+                    <button
+                      className="link more"
+                      onClick={() =>
+                        setExpandedDays((d) => ({ ...d, [key]: !d[key] }))
+                      }
+                    >
+                      {expandedDays[key]
+                        ? "Show less"
+                        : `+${list.length - max} more`}
                     </button>
                   )}
                   {list.length > 0 && (
@@ -643,6 +817,7 @@ export default function CalendarPage({
             {[
               "draft",
               "scheduled",
+              "publishing",
               w.live ? "published" : "simulated",
               "failed",
             ].map((s) => (
@@ -725,6 +900,52 @@ export default function CalendarPage({
           </form>
         </Modal>
       )}
+      {statsPost && (
+        <Modal
+          title="Post Statistics"
+          close={() => setStatsPost(null)}
+        >
+          <div className="stack pad" style={{ gap: "14px" }}>
+            <div>
+              <strong>{statsPost.title}</strong>
+              <div style={{ fontSize: "12px", opacity: 0.7 }}>
+                {kinds[statsPost.kind]} · {clock(statsPost)}
+              </div>
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(3, 1fr)",
+                gap: "10px",
+              }}
+            >
+              {[
+                { label: "Views", value: 0 },
+                { label: "Reach", value: 0 },
+                { label: "Saves", value: 0 },
+                { label: "Likes", value: 0 },
+                { label: "Comments", value: 0 },
+                { label: "Shares", value: 0 },
+              ].map((m) => (
+                <div
+                  key={m.label}
+                  style={{
+                    padding: "12px",
+                    borderRadius: "12px",
+                    border: "1px solid var(--line, #e2ddd5)",
+                    background: "var(--soft, #f8f6f2)",
+                  }}
+                >
+                  <small style={{ opacity: 0.7 }}>{m.label}</small>
+                  <div style={{ fontSize: "20px", fontWeight: 700, marginTop: "4px" }}>
+                    {m.value}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Modal>
+      )}
       {entry && (
         <Composer
           entry={
@@ -741,6 +962,26 @@ export default function CalendarPage({
           saved={saved}
         />
       )}
+      <ConfirmModal
+        open={!!deletePost}
+        title="Delete Post"
+        message={deletePost ? `Delete "${deletePost.title}"? This cannot be undone.` : ""}
+        confirmLabel="Delete"
+        danger
+        onCancel={() => setDeletePost(null)}
+        onConfirm={async () => {
+          if (!deletePost) return;
+          const { id, revision } = deletePost;
+          setDeletePost(null);
+          try {
+            await api("/posts/" + id + "?revision=" + revision, "DELETE");
+            reload((v) => v + 1);
+            notify("Post deleted");
+          } catch (err) {
+            notify((err as Error).message);
+          }
+        }}
+      />
     </>
   );
 }

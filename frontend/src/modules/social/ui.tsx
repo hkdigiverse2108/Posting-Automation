@@ -20,7 +20,7 @@ import {
   FaLinkedinIn,
   FaFacebookF,
   FaYoutube,
-  FaXTwitter,
+  FaThreads,
 } from "react-icons/fa6";
 import type {
   Network,
@@ -37,7 +37,7 @@ export const platforms = {
   facebook: "Facebook",
   linkedin: "LinkedIn",
   youtube: "YouTube",
-  x: "X",
+  x: "Threads",
 };
 export const networks = Object.keys(platforms) as Network[];
 const icons = {
@@ -45,7 +45,7 @@ const icons = {
   facebook: FaFacebookF,
   linkedin: FaLinkedinIn,
   youtube: FaYoutube,
-  x: FaXTwitter,
+  x: FaThreads,
 };
 export const kinds = {
   image: "Image post",

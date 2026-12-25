@@ -7,6 +7,7 @@ from app.api.deps import admin, public
 from app.core.config import MODULES
 from app.core.security import hp
 from app.db.database import db, q
+from app.db.mongo import async_sync_mongo
 from app.schemas.models import Mods, Sub
 
 router = APIRouter()
@@ -33,6 +34,7 @@ def add(b: Sub, u=Depends(admin)):
             b.role,
             json.dumps(sorted(mods)),
         )
+        async_sync_mongo()
     except sqlite3.IntegrityError:
         raise HTTPException(409, "That email is already used")
 
@@ -44,6 +46,7 @@ def access(i: int, b: Mods, u=Depends(admin)):
         json.dumps(sorted(MODULES & set(b.modules))),
         i,
     )
+    async_sync_mongo()
 
 
 @router.delete("/subadmins/{i}")
@@ -57,3 +60,4 @@ def remove(i: int, u=Depends(admin)):
         ):
             raise HTTPException(403, "Cannot remove yourself")
         c.execute("DELETE FROM users WHERE id=?", (i,))
+    async_sync_mongo()
