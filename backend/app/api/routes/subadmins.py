@@ -16,7 +16,7 @@ router = APIRouter()
 @router.get("/subadmins")
 def members(u=Depends(admin)):
     return [
-        public(r)
+        {**public(r), "active": bool(r.get("active", 1))}
         for r in q("SELECT * FROM users WHERE id<>? ORDER BY name", u["id"])[0]
     ]
 
@@ -47,6 +47,14 @@ def access(i: int, b: Mods, u=Depends(admin)):
         i,
     )
     async_sync_mongo()
+
+
+@router.put("/subadmins/{i}/status")
+def set_status(i: int, b: dict, u=Depends(admin)):
+    active = 1 if b.get("active", True) else 0
+    q("UPDATE users SET active=? WHERE id=?", active, i)
+    async_sync_mongo()
+    return {"active": bool(active)}
 
 
 @router.delete("/subadmins/{i}")

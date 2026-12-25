@@ -43,39 +43,67 @@ export default function SubAdmins() {
           You are the only administrator. Add a team member to share access.
         </p>
       )}
-      {list.map((s) => (
-        <div className="item" key={s.id}>
-          <div>
-            <b>{s.name}</b>
-            <small>
-              {s.email} {s.title}
-            </small>
-          </div>
-          {s.role === "admin" ? (
-            <b>Administrator</b>
-          ) : (
-            <Chips
-              value={s.modules}
-              onChange={(m) =>
-                api("/subadmins/" + s.id, "PUT", { modules: m })
-                  .then(load)
-                  .catch((x) => setErr(x.message))
-              }
-            />
-          )}
-          <button
-            className="chip"
-            onClick={() =>
-              confirm(`Remove ${s.name}?`) &&
-              api("/subadmins/" + s.id, "DELETE")
-                .then(load)
-                .catch((x) => setErr(x.message))
-            }
+      {list.map((s) => {
+        const isActive = (s as User & { active?: boolean }).active !== false;
+        return (
+          <div
+            className="item"
+            key={s.id}
+            style={{ opacity: isActive ? 1 : 0.65 }}
           >
-            Remove
-          </button>
-        </div>
-      ))}
+            <div>
+              <b>{s.name}</b>
+              <small>
+                {s.email} {s.title}
+              </small>
+            </div>
+            {s.role === "admin" ? (
+              <b>Administrator</b>
+            ) : (
+              <Chips
+                value={s.modules}
+                onChange={(m) =>
+                  api("/subadmins/" + s.id, "PUT", { modules: m })
+                    .then(load)
+                    .catch((x) => setErr(x.message))
+                }
+              />
+            )}
+            <div className="row" style={{ gap: "8px", alignItems: "center" }}>
+              <button
+                type="button"
+                className="chip"
+                style={{
+                  background: isActive ? "#dcfce7" : "#f5f5f4",
+                  color: isActive ? "#15803d" : "#57534e",
+                  border: `1px solid ${isActive ? "#86efac" : "#d6d3d1"}`,
+                  fontWeight: 600,
+                }}
+                onClick={() =>
+                  api("/subadmins/" + s.id + "/status", "PUT", {
+                    active: !isActive,
+                  })
+                    .then(load)
+                    .catch((x) => setErr(x.message))
+                }
+              >
+                {isActive ? "● Active" : "○ Inactive"}
+              </button>
+              <button
+                className="chip"
+                onClick={() =>
+                  confirm(`Remove ${s.name}?`) &&
+                  api("/subadmins/" + s.id, "DELETE")
+                    .then(load)
+                    .catch((x) => setErr(x.message))
+                }
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        );
+      })}
       {open && (
         <div className="overlay">
           <form className="modal" onSubmit={add}>

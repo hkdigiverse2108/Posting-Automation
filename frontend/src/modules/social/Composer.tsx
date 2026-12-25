@@ -768,7 +768,7 @@ export default function Composer({
                                     width: "12px",
                                     height: "12px",
                                     borderRadius: "999px",
-                                    background: "#fff",
+                                    background: "var(--stone, #f5f5f4)",
                                     display: "inline-flex",
                                     alignItems: "center",
                                     justifyContent: "center",
@@ -1305,9 +1305,17 @@ export default function Composer({
                   key={net}
                   type="button"
                   className={browseNetwork === net ? "primary" : "outline"}
-                  style={{ padding: "4px 12px", fontSize: "12px", borderRadius: "999px" }}
+                  style={{
+                    padding: "4px 12px",
+                    fontSize: "12px",
+                    borderRadius: "999px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                  }}
                   onClick={() => setBrowseNetwork(net)}
                 >
+                  <Net n={net} />
                   {platforms[net] || net}
                 </button>
               ))}
@@ -1408,20 +1416,27 @@ export default function Composer({
                               <span
                                 style={{
                                   position: "absolute",
-                                  bottom: "-3px",
-                                  right: "-3px",
-                                  width: "14px",
-                                  height: "14px",
+                                  bottom: "-4px",
+                                  right: "-4px",
+                                  width: "17px",
+                                  height: "17px",
                                   borderRadius: "999px",
-                                  background: "#fff",
+                                  background: "var(--stone, #f5f5f4)",
                                   display: "inline-flex",
                                   alignItems: "center",
                                   justifyContent: "center",
-                                  boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
-                                  transform: "scale(0.82)",
+                                  boxShadow: "0 1px 2px rgba(0,0,0,0.22)",
                                 }}
                               >
-                                <Net n={a.network} />
+                                <span
+                                  style={{
+                                    display: "inline-flex",
+                                    transform: "scale(0.68)",
+                                    transformOrigin: "center",
+                                  }}
+                                >
+                                  <Net n={a.network} />
+                                </span>
                               </span>
                             </span>
                             <span>{a.name}</span>
