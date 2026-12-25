@@ -10,23 +10,6 @@
   --white: #fffefa;
   --shadow: 0 4px 20px #44381708;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ink: #f4f1ea;
-    --bg: #161513;
-    --card: #1f1e1b;
-    --yellow: #fcd06b;
-    --taupe: #b5a38d;
-    --mute: #a39e93;
-    --line: #302d28;
-    --soft: #292723;
-    --white: #23211e;
-    --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
-  }
-  body {
-    background: linear-gradient(160deg, #1a1916 35%, var(--bg) 75%, #231f17) fixed;
-  }
-}
 @keyframes shimmer {
   0% {
     background-position: 200% 0;

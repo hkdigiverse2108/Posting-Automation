@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import reader
 from app.db.database import db
+from app.db.mongo import get_mongo_db
 from app.social import now
 
 router = APIRouter()
@@ -21,6 +22,33 @@ def list_logs(
     u=Depends(reader),
 ):
     cutoff = now() - days * 86400
+    mdb = get_mongo_db()
+    if mdb is not None:
+        query: dict = {"created_at": {"$gte": cutoff}}
+        if status.strip():
+            query["status"] = status.strip()
+        if network.strip():
+            query["network"] = network.strip()
+        if company > 0:
+            query["company_id"] = company
+        if search.strip():
+            rx = {"$regex": search.strip(), "$options": "i"}
+            query["$or"] = [
+                {"post_title": rx},
+                {"account_name": rx},
+                {"company_name": rx},
+                {"error": rx},
+            ]
+        col = mdb["logs"]
+        total = col.count_documents(query)
+        docs = list(
+            col.find(query, {"_id": 0})
+            .sort([("created_at", -1), ("id", -1)])
+            .skip(offset)
+            .limit(limit)
+        )
+        return {"total": total, "items": docs}
+
     where = ["created_at >= ?"]
     args: list = [cutoff]
     if status.strip():

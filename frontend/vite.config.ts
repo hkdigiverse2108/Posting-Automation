@@ -19,6 +19,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: frontendPort,
       strictPort: true,
+      allowedHosts: [".trycloudflare.com"],
       proxy: apiProxy,
     },
     preview: {
