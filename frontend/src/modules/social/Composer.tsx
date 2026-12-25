@@ -100,7 +100,10 @@ export default function Composer({
     [caption, setCaption] = useState(p?.caption || ""),
     [media, setMedia] = useState<Asset | undefined>(
       p?.media ? { ...p, id: p.media, name: p.filename } : entry.asset,
-    );
+    ),
+    [extraMedia, setExtraMedia] = useState<Asset[]>([]),
+    [libraryMode, setLibraryMode] = useState<"main" | "add">("main"),
+    [previewIdx, setPreviewIdx] = useState(0);
   const [ids, setIds] = useState<number[]>(
     p
       ? p.deliveries.map((d) => d.account)
@@ -115,6 +118,10 @@ export default function Composer({
   );
   const [privacy, setPrivacy] = useState(p?.privacy || "private"),
     [kids, setKids] = useState(!!p?.kids),
+    [thumbnail, setThumbnail] = useState((p as { thumbnail?: string } | undefined)?.thumbnail || ""),
+    [thumbModal, setThumbModal] = useState(false),
+    [videoFrames, setVideoFrames] = useState<string[]>([]),
+    [extractingFrames, setExtractingFrames] = useState(false),
     [q, filter] = useState("");
   const { run, error, err, busy } = useJob();
   const accounts = w.accounts.filter((a) => ids.includes(a.id));
@@ -183,6 +190,8 @@ export default function Composer({
           accounts: ids,
           privacy,
           kids,
+          thumbnail,
+          media_ids: media ? [media.id, ...extraMedia.map((x) => x.id)] : [],
           action,
           due,
           overrides,
@@ -213,7 +222,17 @@ export default function Composer({
     setKind(k);
   }
   const choose = (m: Asset | CatalogFile) => {
+    if (libraryMode === "add") {
+      setExtraMedia((prev) =>
+        prev.some((x) => x.id === m.id) || media?.id === m.id ? prev : [...prev, m],
+      );
+      setLibraryMode("main");
+      pick(false);
+      return;
+    }
     setMedia(m);
+    setExtraMedia([]);
+    setPreviewIdx(0);
     pick(false);
     if (!title)
       setTitle(
@@ -287,9 +306,103 @@ export default function Composer({
         <b>{view ? "Content" : "Preview"}</b>
         <small>{kinds[kind]}</small>
       </div>
-      <div className={"preview " + kind}>
+      <div className={"preview " + kind} style={{ position: "relative" }}>
         {media ? (
-          <Preview m={media} />
+          (() => {
+            const allMedia = [media, ...extraMedia];
+            const idx = Math.min(previewIdx, allMedia.length - 1);
+            return (
+              <>
+                <Preview m={allMedia[idx]} />
+                {allMedia.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Previous image"
+                      onClick={() =>
+                        setPreviewIdx((idx - 1 + allMedia.length) % allMedia.length)
+                      }
+                      style={{
+                        position: "absolute",
+                        left: "10px",
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        width: "30px",
+                        height: "30px",
+                        borderRadius: "999px",
+                        background: "rgba(28,25,23,0.7)",
+                        color: "#fff",
+                        border: "none",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                        zIndex: 2,
+                      }}
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next image"
+                      onClick={() => setPreviewIdx((idx + 1) % allMedia.length)}
+                      style={{
+                        position: "absolute",
+                        right: "10px",
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        width: "30px",
+                        height: "30px",
+                        borderRadius: "999px",
+                        background: "rgba(28,25,23,0.7)",
+                        color: "#fff",
+                        border: "none",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                        zIndex: 2,
+                      }}
+                    >
+                      ›
+                    </button>
+                    <div
+                      style={{
+                        position: "absolute",
+                        bottom: "10px",
+                        left: "50%",
+                        transform: "translateX(-50%)",
+                        display: "flex",
+                        gap: "6px",
+                        background: "rgba(28,25,23,0.55)",
+                        padding: "4px 8px",
+                        borderRadius: "999px",
+                        zIndex: 2,
+                      }}
+                    >
+                      {allMedia.map((item, i) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-label={`Image ${i + 1}`}
+                          onClick={() => setPreviewIdx(i)}
+                          style={{
+                            width: "7px",
+                            height: "7px",
+                            padding: 0,
+                            borderRadius: "999px",
+                            border: "none",
+                            background: i === idx ? "#fff" : "rgba(255,255,255,0.45)",
+                            cursor: "pointer",
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+              </>
+            );
+          })()
         ) : (
           <div className="placeholder">
             {kind === "text" ? (
@@ -427,7 +540,46 @@ export default function Composer({
             )}
           </div>
         )}
-        <ConfirmModal
+        {thumbModal && (
+        <Modal
+          title="Select a frame from your video"
+          close={() => setThumbModal(false)}
+        >
+          <div className="pad stack" style={{ gap: "14px" }}>
+            <div className="row" style={{ gap: "10px", justifyContent: "center", flexWrap: "wrap" }}>
+              {videoFrames.map((frame, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className="outline"
+                  style={{
+                    padding: "3px",
+                    borderRadius: "10px",
+                    border: thumbnail === frame ? "2px solid var(--ink, #1c1917)" : "1px solid var(--line, #e7e2d8)",
+                  }}
+                  onClick={() => {
+                    setThumbnail(frame);
+                    setThumbModal(false);
+                  }}
+                >
+                  <img
+                    src={frame}
+                    alt={`Frame ${idx + 1}`}
+                    style={{ width: "160px", height: "90px", objectFit: "cover", borderRadius: "7px", display: "block" }}
+                  />
+                </button>
+              ))}
+            </div>
+            <div className="bar">
+              <span />
+              <button type="button" className="outline" onClick={() => setThumbModal(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      <ConfirmModal
           open={!!confirmState}
           title={confirmState?.title || ""}
           message={confirmState?.message || ""}
@@ -811,6 +963,7 @@ export default function Composer({
                 <button
                   disabled={busy || uploading}
                   onClick={() => {
+                    setLibraryMode("main");
                     changeFolder(destination);
                     pick(true);
                   }}
@@ -818,6 +971,20 @@ export default function Composer({
                   <Images />
                   Library
                 </button>
+                {kind === "image" && media && (
+                  <button
+                    type="button"
+                    className="outline"
+                    disabled={busy || uploading}
+                    onClick={() => {
+                      setLibraryMode("add");
+                      changeFolder(destination);
+                      pick(true);
+                    }}
+                  >
+                    + Add image
+                  </button>
+                )}
                 {media && (
                   <button
                     aria-label="Remove attachment"
@@ -830,6 +997,8 @@ export default function Composer({
                         onConfirm: () => {
                           setConfirmState(null);
                           setMedia(undefined);
+                          setExtraMedia([]);
+                          setPreviewIdx(0);
                         },
                       })
                     }
@@ -838,6 +1007,72 @@ export default function Composer({
                   </button>
                 )}
               </div>
+              {kind === "image" && media && extraMedia.length > 0 && (
+                <div
+                  className="row"
+                  style={{ gap: "8px", flexWrap: "wrap", marginTop: "8px" }}
+                >
+                  {[media, ...extraMedia].map((item, idx) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        position: "relative",
+                        width: "52px",
+                        height: "52px",
+                        borderRadius: "8px",
+                        overflow: "hidden",
+                        border:
+                          previewIdx === idx
+                            ? "2px solid var(--ink, #1c1917)"
+                            : "1px solid var(--line, #e7e2d8)",
+                        cursor: "pointer",
+                      }}
+                      onClick={() => setPreviewIdx(idx)}
+                    >
+                      <img
+                        src={`/api/media/${item.id}?preview=true`}
+                        alt=""
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "cover",
+                          display: "block",
+                        }}
+                      />
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          aria-label="Remove image"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExtraMedia((prev) =>
+                              prev.filter((x) => x.id !== item.id),
+                            );
+                            setPreviewIdx(0);
+                          }}
+                          style={{
+                            position: "absolute",
+                            top: "2px",
+                            right: "2px",
+                            width: "16px",
+                            height: "16px",
+                            padding: 0,
+                            borderRadius: "999px",
+                            background: "rgba(28,25,23,0.75)",
+                            color: "#fff",
+                            border: "none",
+                            fontSize: "10px",
+                            lineHeight: "16px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
               <small>
                 {kind === "story"
                   ? "Photo or MP4"
@@ -1233,6 +1468,107 @@ export default function Composer({
               </small>
             </div>
           )}
+          {(yt || accounts.some((a) => a.network === "instagram" || a.network === "facebook")) &&
+            (kind === "video" || kind === "reel") && (
+              <div className="stack" style={{ gap: "6px" }}>
+                <b style={{ fontSize: "13px" }}>Thumbnail / Cover</b>
+                <div className="row" style={{ gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                  <label
+                    className="outline"
+                    style={{
+                      padding: "6px 12px",
+                      fontSize: "12.5px",
+                      borderRadius: "8px",
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      border: "1px solid var(--line, #e7e2d8)",
+                    }}
+                  >
+                    Upload file
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === "string") setThumbnail(reader.result);
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  {media && (kind === "video" || kind === "reel") && (
+                    <button
+                      type="button"
+                      className="outline"
+                      disabled={extractingFrames}
+                      style={{ padding: "6px 12px", fontSize: "12.5px" }}
+                      onClick={() => {
+                        setExtractingFrames(true);
+                        const video = document.createElement("video");
+                        video.crossOrigin = "anonymous";
+                        video.muted = true;
+                        video.src = `/api/media/${media.id}`;
+                        video.onloadedmetadata = async () => {
+                          const dur = video.duration || 1;
+                          const times = [dur * 0.2, dur * 0.5, dur * 0.8];
+                          const frames: string[] = [];
+                          const canvas = document.createElement("canvas");
+                          for (const t of times) {
+                            await new Promise<void>((res) => {
+                              video.currentTime = t;
+                              video.onseeked = () => {
+                                canvas.width = video.videoWidth || 640;
+                                canvas.height = video.videoHeight || 360;
+                                const ctx = canvas.getContext("2d");
+                                if (ctx) {
+                                  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                                  frames.push(canvas.toDataURL("image/jpeg", 0.85));
+                                }
+                                res();
+                              };
+                            });
+                          }
+                          setVideoFrames(frames);
+                          setExtractingFrames(false);
+                          setThumbModal(true);
+                        };
+                        video.onerror = () => setExtractingFrames(false);
+                      }}
+                    >
+                      {extractingFrames ? "Loading frames…" : "Select from video"}
+                    </button>
+                  )}
+                  {thumbnail && (
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => setThumbnail("")}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+                {thumbnail && (
+                  <img
+                    src={thumbnail}
+                    alt="YouTube thumbnail"
+                    style={{
+                      width: "160px",
+                      height: "90px",
+                      objectFit: "cover",
+                      borderRadius: "8px",
+                      border: "1px solid var(--line, #e7e2d8)",
+                    }}
+                  />
+                )}
+              </div>
+            )}
           <Customise
             accounts={accounts}
             values={custom}
@@ -1338,7 +1674,7 @@ export default function Composer({
                 const allSelected =
                   enabled.length > 0 && enabled.every((id) => ids.includes(id));
                 return (
-                  <div key={g.id} className="group">
+                  <div key={g.id} className="stack" style={{ gap: "8px" }}>
                     <div className="bar">
                       <b>{g.name}</b>
                       {enabled.length > 0 && (
@@ -1472,6 +1808,45 @@ export default function Composer({
                   Done
                 </button>
               </div>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {thumbModal && (
+        <Modal
+          title="Select a frame from your video"
+          close={() => setThumbModal(false)}
+        >
+          <div className="pad stack" style={{ gap: "14px" }}>
+            <div className="row" style={{ gap: "10px", justifyContent: "center", flexWrap: "wrap" }}>
+              {videoFrames.map((frame, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className="outline"
+                  style={{
+                    padding: "3px",
+                    borderRadius: "10px",
+                    border: thumbnail === frame ? "2px solid var(--ink, #1c1917)" : "1px solid var(--line, #e7e2d8)",
+                  }}
+                  onClick={() => {
+                    setThumbnail(frame);
+                    setThumbModal(false);
+                  }}
+                >
+                  <img
+                    src={frame}
+                    alt={`Frame ${idx + 1}`}
+                    style={{ width: "160px", height: "90px", objectFit: "cover", borderRadius: "7px", display: "block" }}
+                  />
+                </button>
+              ))}
+            </div>
+            <div className="bar">
+              <span />
+              <button type="button" className="outline" onClick={() => setThumbModal(false)}>
+                Cancel
+              </button>
             </div>
           </div>
         </Modal>

@@ -648,7 +648,9 @@ export default function CalendarPage({
                           className={"status-dot " + statusOf(p)}
                           title={states[statusOf(p)]}
                         >
-                          {statusOf(p) === "published" || statusOf(p) === "simulated"
+                          {statusOf(p) === "published" ||
+                          statusOf(p) === "simulated" ||
+                          statusOf(p) === "submitted"
                             ? "✓"
                             : statusOf(p) === "failed"
                             ? "!"

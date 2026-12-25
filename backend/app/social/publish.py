@@ -223,7 +223,20 @@ def youtube(c, a, p, m, t):
                 },
             )
         )
-    return "submitted", r.json()["id"]
+    vid = r.json()["id"]
+    thumb = (p.get("thumbnail") or "").strip()
+    if thumb.startswith("data:image/") and ";base64," in thumb:
+        import base64
+        head, b64 = thumb.split(";base64,", 1)
+        ctype = head.split(":", 1)[1]
+        img_bytes = base64.b64decode(b64)
+        c.post(
+            "https://www.googleapis.com/upload/youtube/v3/thumbnails/set",
+            params={"videoId": vid, "uploadType": "media"},
+            headers={**h, "Content-Type": ctype},
+            content=img_bytes,
+        )
+    return "submitted", vid
 
 
 def x(c, a, p, m, t):

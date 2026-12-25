@@ -708,7 +708,8 @@ main {
   pointer-events: none;
 }
 .postchip .status-dot.published,
-.postchip .status-dot.simulated {
+.postchip .status-dot.simulated,
+.postchip .status-dot.submitted {
   background: #16a34a;
 }
 .postchip .status-dot.failed {
@@ -725,7 +726,10 @@ main {
   display: none;
 }
 .postchip.published,
-.postchip.simulated {
+.postchip.simulated,
+.postchip.submitted {
+  --dot: #16a34a;
+  --tint: #ecfdf5;
   border: 1.5px solid #22c55e;
 }
 .postchip.failed {
