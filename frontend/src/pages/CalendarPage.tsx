@@ -83,6 +83,30 @@ export default function CalendarPage({
   const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
   const [hoveredPost, setHoveredPost] = useState<number | null>(null);
   const [statsPost, setStatsPost] = useState<Post | null>(null);
+  const [liveStats, setLiveStats] = useState<{
+    views: number;
+    reach: number;
+    saves: number;
+    likes: number;
+    comments: number;
+    shares: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!statsPost) {
+      setLiveStats(null);
+      return;
+    }
+    api<{
+      views: number;
+      reach: number;
+      saves: number;
+      likes: number;
+      comments: number;
+      shares: number;
+    }>(`/posts/${statsPost.id}/stats`)
+      .then(setLiveStats)
+      .catch(() => setLiveStats(null));
+  }, [statsPost]);
   const [deletePost, setDeletePost] = useState<Post | null>(null);
   const [focus, go] = useState(() =>
       initial ? iso(new Date(initial * 1000)) : today(),
@@ -920,12 +944,12 @@ export default function CalendarPage({
               }}
             >
               {[
-                { label: "Views", value: 0 },
-                { label: "Reach", value: 0 },
-                { label: "Saves", value: 0 },
-                { label: "Likes", value: 0 },
-                { label: "Comments", value: 0 },
-                { label: "Shares", value: 0 },
+                { label: "Views", value: liveStats?.views ?? 0 },
+                { label: "Reach", value: liveStats?.reach ?? 0 },
+                { label: "Saves", value: liveStats?.saves ?? 0 },
+                { label: "Likes", value: liveStats?.likes ?? 0 },
+                { label: "Comments", value: liveStats?.comments ?? 0 },
+                { label: "Shares", value: liveStats?.shares ?? 0 },
               ].map((m) => (
                 <div
                   key={m.label}

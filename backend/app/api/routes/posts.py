@@ -251,6 +251,42 @@ def retry(i: int, u=Depends(editor)):
     cache_bump("posts:v")
 
 
+@router.get("/posts/{i}/stats")
+def post_stats(i: int, u=Depends(reader)):
+    with db() as c:
+        rows = c.execute(
+            """SELECT d.remote, a.id as account_id, a.network, a.token, a.refresh, a.expires
+               FROM deliveries d
+               JOIN accounts a ON a.id = d.account
+               WHERE d.post=? AND d.remote<>''""",
+            (i,),
+        ).fetchall()
+    totals = {"views": 0, "reach": 0, "saves": 0, "likes": 0, "comments": 0, "shares": 0}
+    import httpx
+    from app.social.oauth import valid_token
+    for r in rows:
+        if r["network"] == "youtube" and r["remote"]:
+            try:
+                tok = valid_token(dict(r))
+                res = httpx.get(
+                    "https://www.googleapis.com/youtube/v3/videos",
+                    params={"part": "statistics", "id": r["remote"]},
+                    headers={"Authorization": "Bearer " + tok},
+                    timeout=10,
+                )
+                if res.status_code == 200:
+                    items = res.json().get("items") or []
+                    if items:
+                        st = items[0].get("statistics") or {}
+                        totals["views"] += int(st.get("viewCount", 0))
+                        totals["likes"] += int(st.get("likeCount", 0))
+                        totals["comments"] += int(st.get("commentCount", 0))
+                        totals["saves"] += int(st.get("favoriteCount", 0))
+            except Exception:
+                pass
+    return totals
+
+
 @router.get("/posts")
 def posts(
     start: int = 0,
