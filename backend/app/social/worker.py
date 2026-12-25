@@ -82,11 +82,16 @@ def tick():
                 (a["company"],),
             ).fetchone()
             company_name = comp["name"] if comp else ""
+            from app.social.publish import build_release_url
+
+            release_url = build_release_url(
+                a.get("network", ""), str(remote), p.get("kind", "")
+            )
             c.execute(
                 """INSERT INTO logs(
                     delivery_id,post_id,post_title,kind,company_id,company_name,
-                    account_id,account_name,network,status,remote,error,created_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    account_id,account_name,network,status,remote,release_url,error,created_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     i,
                     p["id"],
@@ -99,6 +104,7 @@ def tick():
                     a.get("network", ""),
                     state,
                     str(remote),
+                    release_url,
                     error,
                     ts,
                 ),
@@ -120,7 +126,7 @@ def tick():
                             f"{hrms_base}{cb_path}",
                             headers=hrms_signed_headers("POST", cb_path, hrms_key),
                             json={
-                                "instagram_link": str(remote) if str(remote).startswith("http") else "",
+                                "instagram_link": release_url or (str(remote) if str(remote).startswith("http") else ""),
                                 "actual_posting_date": datetime.utcnow().strftime("%Y-%m-%d"),
                                 "approval_status": "Published",
                                 "note": f"Published on {a.get('network', '')} ({a.get('name', '')})",

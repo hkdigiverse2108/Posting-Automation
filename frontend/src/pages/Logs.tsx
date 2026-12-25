@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { RefreshCw, Search, AlertCircle, CheckCircle2, Clock } from "lucide-react";
+import { RefreshCw, Search, AlertCircle, CheckCircle2, Clock, ExternalLink, Copy } from "lucide-react";
 import { api } from "../services/api";
 import { Select } from "../modules/social/DateTimePicker";
 import { Net, State, platforms, states, useDelay, useHub } from "../modules/social/ui";
@@ -18,6 +18,7 @@ interface DeliveryLog {
   network: Network | string;
   status: string;
   remote: string;
+  release_url?: string;
   error: string;
   created_at: number;
 }
@@ -47,7 +48,7 @@ function formatClock(ts: number): string {
 }
 
 export default function Logs() {
-  const { w } = useHub();
+  const { w, notify } = useHub();
   const [items, setItems] = useState<DeliveryLog[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -274,18 +275,72 @@ export default function Logs() {
                         style={{
                           marginTop: "8px",
                           fontSize: "12px",
-                          opacity: 0.75,
+                          opacity: 0.85,
                           display: "flex",
                           alignItems: "center",
-                          gap: "6px",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: "8px",
                         }}
                       >
-                        <CheckCircle2 size={14} color="#16a34a" />
-                        <span>
-                          {log.remote
-                            ? `Delivered successfully (Remote ID: ${log.remote})`
-                            : "Completed successfully"}
-                        </span>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <CheckCircle2 size={14} color="#16a34a" />
+                          <span>
+                            {log.release_url || (log.remote && /^https?:\/\//i.test(log.remote))
+                              ? `Published: ${log.release_url || log.remote}`
+                              : log.remote
+                                ? `Delivered successfully (Remote ID: ${log.remote})`
+                                : "Completed successfully"}
+                          </span>
+                        </div>
+                        {(log.release_url || log.remote) && (
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            {(log.release_url || /^https?:\/\//i.test(log.remote)) && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="ghost"
+                                  style={{ padding: "3px 8px", fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                                  onClick={() => window.open(log.release_url || log.remote, "_blank", "noopener,noreferrer")}
+                                >
+                                  <ExternalLink size={12} /> Open
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ghost"
+                                  style={{ padding: "3px 8px", fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                                  onClick={async () => {
+                                    try {
+                                      await navigator.clipboard.writeText(log.release_url || log.remote);
+                                      notify("Post URL copied");
+                                    } catch {
+                                      notify("Failed to copy URL");
+                                    }
+                                  }}
+                                >
+                                  <Copy size={12} /> Copy URL
+                                </button>
+                              </>
+                            )}
+                            {log.remote && (
+                              <button
+                                type="button"
+                                className="ghost"
+                                style={{ padding: "3px 8px", fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(log.remote);
+                                    notify("Post ID copied");
+                                  } catch {
+                                    notify("Failed to copy ID");
+                                  }
+                                }}
+                              >
+                                <Copy size={12} /> Copy ID
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

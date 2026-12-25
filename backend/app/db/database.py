@@ -40,7 +40,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,name TEXT,video INTEGER,size INTEGER,width INTEGER,height INTEGER,duration REAL,created INTEGER);
         CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER,title TEXT,caption TEXT,kind TEXT,media TEXT REFERENCES media(id),due INTEGER,privacy TEXT,kids INTEGER,revision INTEGER DEFAULT 1,hrms_content_id TEXT DEFAULT '',thumbnail TEXT DEFAULT '',media_ids TEXT DEFAULT '[]');
         CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY AUTOINCREMENT,post INTEGER REFERENCES posts(id) ON DELETE CASCADE,account INTEGER REFERENCES accounts(id),status TEXT,error TEXT DEFAULT '',remote TEXT DEFAULT '',updated INTEGER, UNIQUE(post,account));
-        CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY AUTOINCREMENT,delivery_id INTEGER,post_id INTEGER,post_title TEXT DEFAULT '',kind TEXT DEFAULT '',company_id INTEGER,company_name TEXT DEFAULT '',account_id INTEGER,account_name TEXT DEFAULT '',network TEXT DEFAULT '',status TEXT NOT NULL,remote TEXT DEFAULT '',error TEXT DEFAULT '',created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY AUTOINCREMENT,delivery_id INTEGER,post_id INTEGER,post_title TEXT DEFAULT '',kind TEXT DEFAULT '',company_id INTEGER,company_name TEXT DEFAULT '',account_id INTEGER,account_name TEXT DEFAULT '',network TEXT DEFAULT '',status TEXT NOT NULL,remote TEXT DEFAULT '',release_url TEXT DEFAULT '',error TEXT DEFAULT '',created_at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS by_due ON posts(due,id);
         CREATE INDEX IF NOT EXISTS by_media ON posts(media);
         CREATE INDEX IF NOT EXISTS by_state ON deliveries(status,post);
@@ -62,6 +62,9 @@ def init_db():
             c.execute("ALTER TABLE posts ADD COLUMN thumbnail TEXT DEFAULT ''")
         if "media_ids" not in pcols:
             c.execute("ALTER TABLE posts ADD COLUMN media_ids TEXT DEFAULT '[]'")
+        lcols = {r[1] for r in c.execute("PRAGMA table_info(logs)").fetchall()}
+        if "release_url" not in lcols:
+            c.execute("ALTER TABLE logs ADD COLUMN release_url TEXT DEFAULT ''")
         install(c)
         prepare(c)
         if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():

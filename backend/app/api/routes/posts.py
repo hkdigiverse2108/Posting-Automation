@@ -353,8 +353,12 @@ def resolve_post_urls(i: int, u=Depends(reader)):
         with db() as c:
             for did, url in updates:
                 c.execute("UPDATE deliveries SET remote=? WHERE id=?", (url, did))
-                c.execute("UPDATE logs SET remote=? WHERE delivery_id=?", (url, did))
+                c.execute(
+                    "UPDATE logs SET remote=?, release_url=? WHERE delivery_id=?",
+                    (url, url, did),
+                )
         cache_bump("posts:v")
+        async_sync_mongo()
 
     return {"resolved": resolved}
 

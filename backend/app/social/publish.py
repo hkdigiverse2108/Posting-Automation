@@ -314,6 +314,36 @@ def x(c, a, p, m, t):
     ]["id"]
 
 
+def build_release_url(network: str, remote: str, kind: str = "") -> str:
+    remote = str(remote or "").strip()
+    if not remote:
+        return ""
+    if remote.startswith("http://") or remote.startswith("https://"):
+        return remote
+    if network == "youtube":
+        return (
+            f"https://www.youtube.com/shorts/{remote}"
+            if kind == "reel"
+            else f"https://www.youtube.com/watch?v={remote}"
+        )
+    if network == "x":
+        return f"https://x.com/i/web/status/{remote}"
+    if network == "linkedin":
+        return f"https://www.linkedin.com/feed/update/{remote}"
+    if network == "facebook":
+        if "_" in remote:
+            pid, post_id = remote.split("_", 1)
+            return f"https://www.facebook.com/{pid}/posts/{post_id}"
+        if kind == "reel":
+            return f"https://www.facebook.com/reel/{remote}"
+        if kind == "video":
+            return f"https://www.facebook.com/watch/?v={remote}"
+        return f"https://www.facebook.com/{remote}"
+    if network == "threads":
+        return f"https://www.threads.net/post/{remote}"
+    return ""
+
+
 def publish(client, account, post, media):
     adapter = {
         "youtube": youtube,
