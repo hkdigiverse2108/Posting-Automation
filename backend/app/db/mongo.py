@@ -1,5 +1,7 @@
+import logging
 from os import getenv
 import threading
+import certifi
 from bson import ObjectId
 from pymongo import MongoClient, UpdateOne
 
@@ -14,7 +16,11 @@ def get_mongo_db():
     if not uri:
         return None
     if _client is None:
-        _client = MongoClient(uri, serverSelectionTimeoutMS=5000)
+        _client = MongoClient(
+            uri,
+            serverSelectionTimeoutMS=5000,
+            tlsCAFile=certifi.where() if uri.startswith("mongodb+srv://") or "tls=true" in uri.lower() else None,
+        )
     db_name = getenv("MONGO_DB", "planner").strip() or "planner"
     return _client[db_name]
 
@@ -156,17 +162,20 @@ def ensure_indexes():
     mdb = get_mongo_db()
     if mdb is None:
         return
-    _migrate_non_object_ids(mdb)
-    for table in CORE_COLLECTIONS:
-        try:
-            mdb[table].create_index("id", unique=True, sparse=True)
-        except Exception:
-            pass
-    mdb["users"].create_index("email", unique=True)
-    mdb["companies"].create_index("name", unique=True)
-    mdb["accounts"].create_index([("network", 1), ("external", 1)], unique=True)
-    mdb["posts"].create_index("due")
-    mdb["deliveries"].create_index("post")
-    mdb["deliveries"].create_index("account")
-    mdb["deliveries"].create_index("status")
-    mdb["logs"].create_index("created_at")
+    try:
+        _migrate_non_object_ids(mdb)
+        for table in CORE_COLLECTIONS:
+            try:
+                mdb[table].create_index("id", unique=True, sparse=True)
+            except Exception:
+                pass
+        mdb["users"].create_index("email", unique=True)
+        mdb["companies"].create_index("name", unique=True)
+        mdb["accounts"].create_index([("network", 1), ("external", 1)], unique=True)
+        mdb["posts"].create_index("due")
+        mdb["deliveries"].create_index("post")
+        mdb["deliveries"].create_index("account")
+        mdb["deliveries"].create_index("status")
+        mdb["logs"].create_index("created_at")
+    except Exception as exc:
+        logging.warning("MongoDB ensure_indexes skipped (will retry on sync): %s", exc)
