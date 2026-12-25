@@ -56,6 +56,14 @@ def instagram(c, a, p, m, t):
     remote = check(
         c.post(root + "/media_publish", headers=h, data={"creation_id": container})
     ).json()["id"]
+    try:
+        perma = check(
+            c.get(ig_graph + "/" + remote, headers=h, params={"fields": "permalink"})
+        ).json().get("permalink")
+        if perma:
+            return "published", perma
+    except Exception:
+        pass
     return "published", remote
 
 

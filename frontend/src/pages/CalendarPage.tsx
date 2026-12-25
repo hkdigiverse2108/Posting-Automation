@@ -15,6 +15,7 @@ import {
   Eye,
   Copy,
   Trash2,
+  ExternalLink,
 } from "lucide-react";
 import type { Post, Scope, Workspace } from "../types";
 import { MovePost, QuickTimes, zone } from "../modules/social/Schedule";
@@ -80,6 +81,42 @@ export default function CalendarPage({
   clear: () => void;
 }) {
   const { w, edit, owner, manage, notify } = useHub();
+  const getRemoteUrl = (network?: string, remote?: string, username?: string): string | null => {
+    if (!remote) return null;
+    if (/^https?:\/\//i.test(remote)) return remote;
+    if (network === "facebook") {
+      const [pid, postId] = remote.split("_");
+      return postId
+        ? `https://www.facebook.com/${pid}/posts/${postId}`
+        : `https://www.facebook.com/${remote}`;
+    }
+    if (network === "youtube") return `https://www.youtube.com/watch?v=${remote}`;
+    if (network === "x") return `https://x.com/i/web/status/${remote}`;
+    if (network === "linkedin") return `https://www.linkedin.com/feed/update/${remote}`;
+    if (network === "instagram" && username) return `https://www.instagram.com/${username}/`;
+    return null;
+  };
+  const getRemoteId = (remote?: string): string => {
+    if (!remote) return "";
+    if (!/^https?:\/\//i.test(remote)) return remote;
+    try {
+      const u = new URL(remote);
+      const v = u.searchParams.get("v");
+      if (v) return v;
+      const parts = u.pathname.split("/").filter(Boolean);
+      return parts[parts.length - 1] || remote;
+    } catch {
+      return remote;
+    }
+  };
+  const copyValue = async (val: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      notify(`${label} copied`);
+    } catch {
+      notify(`Failed to copy ${label}`);
+    }
+  };
   const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
   const [hoveredPost, setHoveredPost] = useState<number | null>(null);
   const [statsPost, setStatsPost] = useState<Post | null>(null);
@@ -560,36 +597,12 @@ export default function CalendarPage({
                               onClick={() => {
                                 const d = p.deliveries.find((x) => x.remote);
                                 const acc = d ? w.accounts.find((a) => a.id === d.account) : undefined;
-                                if (d?.remote) {
-                                  if (/^https?:\/\//.test(d.remote)) {
-                                    window.open(d.remote, "_blank", "noopener,noreferrer");
-                                    return;
-                                  }
-                                  if (acc?.network === "facebook") {
-                                    const [pid, postId] = d.remote.split("_");
-                                    window.open(
-                                      postId
-                                        ? `https://www.facebook.com/${pid}/posts/${postId}`
-                                        : `https://www.facebook.com/${d.remote}`,
-                                      "_blank",
-                                      "noopener,noreferrer",
-                                    );
-                                    return;
-                                  }
-                                  if (acc?.network === "youtube") {
-                                    window.open(`https://www.youtube.com/watch?v=${d.remote}`, "_blank", "noopener,noreferrer");
-                                    return;
-                                  }
-                                  if (acc?.network === "x") {
-                                    window.open(`https://x.com/i/web/status/${d.remote}`, "_blank", "noopener,noreferrer");
-                                    return;
-                                  }
-                                  if (acc?.network === "linkedin") {
-                                    window.open(`https://www.linkedin.com/feed/update/${d.remote}`, "_blank", "noopener,noreferrer");
-                                    return;
-                                  }
+                                const url = getRemoteUrl(acc?.network, d?.remote, acc?.name);
+                                if (url) {
+                                  window.open(url, "_blank", "noopener,noreferrer");
+                                  return;
                                 }
-                                show(p);
+                                notify("Post is not published yet or live URL is unavailable");
                               }}
                               style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
                             >
@@ -967,6 +980,80 @@ export default function CalendarPage({
                 </div>
               ))}
             </div>
+            {statsPost.deliveries.some((d) => d.remote) && (
+              <div className="stack" style={{ gap: "8px" }}>
+                <small style={{ opacity: 0.7, fontWeight: 600 }}>Published Links & IDs</small>
+                {statsPost.deliveries
+                  .filter((d) => d.remote)
+                  .map((d) => {
+                    const acc = w.accounts.find((a) => a.id === d.account);
+                    const url = getRemoteUrl(acc?.network, d.remote, acc?.name);
+                    const remoteId = getRemoteId(d.remote);
+                    return (
+                      <div
+                        key={d.id}
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: "10px",
+                          border: "1px solid var(--line, #e2ddd5)",
+                          background: "var(--soft, #f8f6f2)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "8px",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                          <span style={{ fontSize: "13px", fontWeight: 600 }}>
+                            {acc ? `${acc.name} (${acc.network})` : `Account #${d.account}`}
+                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                            {url && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="ghost"
+                                  style={{ padding: "4px 8px", fontSize: "12px", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                                  onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
+                                >
+                                  <ExternalLink size={12} /> Open
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ghost"
+                                  style={{ padding: "4px 8px", fontSize: "12px", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                                  onClick={() => copyValue(url, "Post URL")}
+                                >
+                                  <Copy size={12} /> Copy URL
+                                </button>
+                              </>
+                            )}
+                            {remoteId && (
+                              <button
+                                type="button"
+                                className="ghost"
+                                style={{ padding: "4px 8px", fontSize: "12px", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                                onClick={() => copyValue(remoteId, "Post ID")}
+                              >
+                                <Copy size={12} /> Copy ID
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {url && (
+                          <div style={{ fontSize: "11px", opacity: 0.75, wordBreak: "break-all" }}>
+                            URL: {url}
+                          </div>
+                        )}
+                        {remoteId && (
+                          <div style={{ fontSize: "11px", opacity: 0.75, wordBreak: "break-all" }}>
+                            ID: {remoteId}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
           </div>
         </Modal>
       )}
