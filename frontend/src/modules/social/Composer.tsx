@@ -1569,25 +1569,32 @@ export default function Composer({
                 😊
               </button>
               {emojiOpen && (
-                <div
-                  style={{
-                    position: "absolute",
-                    bottom: "38px",
-                    left: 0,
-                    zIndex: 40,
-                    boxShadow: "0 10px 28px rgba(0,0,0,0.18)",
-                    borderRadius: "10px",
-                    overflow: "hidden",
-                  }}
-                >
+                <>
+                  <div
+                    style={{ position: "fixed", inset: 0, zIndex: 39 }}
+                    onClick={() => setEmojiOpen(false)}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: "38px",
+                      left: 0,
+                      zIndex: 40,
+                      boxShadow: "0 10px 28px rgba(0,0,0,0.18)",
+                      borderRadius: "10px",
+                      overflow: "hidden",
+                    }}
+                  >
                   <EmojiPicker
-                    emojiStyle={EmojiStyle.NATIVE}
+                    emojiStyle={EmojiStyle.GOOGLE}
+                    skinTonesDisabled
                     previewConfig={{ showPreview: false }}
                     onEmojiClick={(e) => insertEmoji(e.emoji)}
                     width={340}
                     height={330}
                   />
-                </div>
+                  </div>
+                </>
               )}
             </div>
           </label>
