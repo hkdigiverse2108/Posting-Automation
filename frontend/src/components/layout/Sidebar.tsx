@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { Brand, Net, useHub } from "../../modules/social/ui";
+import { Select } from "../../modules/social/DateTimePicker";
 import type { Scope, Account } from "../../types";
 export const pages = {
   calendar: "Calendar",
@@ -92,6 +93,8 @@ export default function Sidebar({
   const [renameModal, setRenameModal] = useState<{
     account: NonNullable<typeof dragging.current>;
     name: string;
+    company: string;
+    newFolder: string;
   } | null>(null);
   const [groupModal, setGroupModal] = useState<{
     account: NonNullable<typeof dragging.current>;
@@ -446,7 +449,12 @@ export default function Sidebar({
                               type="button"
                               onClick={() => {
                                 setMenuId(null);
-                                setRenameModal({ account: a, name: a.name });
+                                setRenameModal({
+                                  account: a,
+                                  name: a.name,
+                                  company: String(a.company),
+                                  newFolder: a.name,
+                                });
                               }}
                               style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 10px", borderRadius: "8px", border: "none", background: "transparent", cursor: "pointer", fontSize: "13px", textAlign: "left" }}
                             >
@@ -665,46 +673,99 @@ export default function Sidebar({
         >
           <div
             className="card"
-            style={{ width: "360px", maxWidth: "90vw", padding: "20px" }}
+            style={{ width: "400px", maxWidth: "90vw", padding: "20px" }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="bar" style={{ marginBottom: "12px" }}>
-              <h3 style={{ margin: 0 }}>Rename Channel</h3>
+            <div className="bar" style={{ marginBottom: "14px" }}>
+              <h3 style={{ margin: 0 }}>Edit Channel</h3>
               <button className="icon" onClick={() => setRenameModal(null)}>
                 <X />
               </button>
             </div>
             <form
+              className="stack"
+              style={{ gap: "12px" }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 const next = renameModal.name.trim();
-                if (!next || next === renameModal.account.name) {
-                  setRenameModal(null);
-                  return;
-                }
+                if (!next) return;
                 try {
-                  await api("/accounts/" + renameModal.account.id, "PUT", {
-                    name: next,
-                    company: renameModal.account.company,
-                    enabled: !!renameModal.account.enabled,
-                  });
+                  let targetCompany = Number(renameModal.company);
+                  if (renameModal.company === "__new__") {
+                    const fname = renameModal.newFolder.trim() || next;
+                    const existing = w.companies.find(
+                      (c) => c.name.trim().toLowerCase() === fname.toLowerCase(),
+                    );
+                    if (existing) {
+                      targetCompany = existing.id;
+                    } else {
+                      const created = await api<{ id: number }>(
+                        "/companies",
+                        "POST",
+                        { name: fname },
+                      );
+                      targetCompany = created.id;
+                    }
+                  }
+                  if (
+                    next !== renameModal.account.name ||
+                    targetCompany !== renameModal.account.company
+                  ) {
+                    await api("/accounts/" + renameModal.account.id, "PUT", {
+                      name: next,
+                      company: targetCompany,
+                      enabled: !!renameModal.account.enabled,
+                    });
+                    reload();
+                    notify("Channel saved");
+                  }
                   setRenameModal(null);
-                  reload();
-                  notify("Channel renamed");
                 } catch (err) {
                   notify((err as Error).message);
                 }
               }}
             >
-              <input
-                autoFocus
-                value={renameModal.name}
-                onChange={(e) =>
-                  setRenameModal({ ...renameModal, name: e.target.value })
-                }
-                style={{ width: "100%", marginBottom: "16px" }}
-              />
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <label>
+                Channel name
+                <input
+                  autoFocus
+                  value={renameModal.name}
+                  onChange={(e) =>
+                    setRenameModal({ ...renameModal, name: e.target.value })
+                  }
+                  style={{ width: "100%" }}
+                />
+              </label>
+              <label>
+                Folder / Brand
+                <Select
+                  value={renameModal.company}
+                  onChange={(v) => setRenameModal({ ...renameModal, company: v })}
+                  searchPlaceholder="Search folder…"
+                  options={[
+                    ...w.companies.map((c) => ({
+                      value: String(c.id),
+                      label: c.name,
+                    })),
+                    { value: "__new__", label: "+ Create new folder" },
+                  ]}
+                />
+              </label>
+              {renameModal.company === "__new__" && (
+                <label>
+                  New folder name
+                  <input
+                    value={renameModal.newFolder}
+                    onChange={(e) =>
+                      setRenameModal({ ...renameModal, newFolder: e.target.value })
+                    }
+                    placeholder="Enter folder name"
+                    required
+                    style={{ width: "100%" }}
+                  />
+                </label>
+              )}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "4px" }}>
                 <button
                   type="button"
                   className="outline"
@@ -712,7 +773,15 @@ export default function Sidebar({
                 >
                   Cancel
                 </button>
-                <button type="submit" disabled={!renameModal.name.trim()}>
+                <button
+                  type="submit"
+                  className="dark"
+                  disabled={
+                    !renameModal.name.trim() ||
+                    (renameModal.company === "__new__" &&
+                      !renameModal.newFolder.trim())
+                  }
+                >
                   Save
                 </button>
               </div>
