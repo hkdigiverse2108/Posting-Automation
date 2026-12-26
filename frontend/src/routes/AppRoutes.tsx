@@ -80,10 +80,16 @@ function WorkspacePage() {
       choose(query.get("select")!);
       manage(0);
     }
-    if (query.get("connection"))
+    const connStatus = query.get("connection");
+    if (connStatus === "empty") {
+      notify(
+        "No pages or accounts found. Make sure you granted Page permissions and selected at least one Page.",
+      );
+    } else if (connStatus) {
       notify(
         "Connection unsuccessful. Check permissions, app configuration and available accounts.",
       );
+    }
     if (location.search) history.replaceState(null, "", location.pathname);
   }, []);
   useEffect(() => {

@@ -13,7 +13,13 @@ META = (
     GRAPH + "/oauth/access_token",
 )
 PROVIDERS = {
-    "facebook": (*META, "pages_show_list pages_read_engagement pages_manage_posts"),
+    "facebook": (
+        *META,
+        getenv(
+            "FACEBOOK_SCOPES",
+            "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement,business_management",
+        ),
+    ),
     "instagram": (
         "https://www.instagram.com/oauth/authorize",
         "https://api.instagram.com/oauth/access_token",
@@ -40,11 +46,17 @@ CALLBACK = SITE + "/api/connect/callback"
 
 def keys(n):
     if n == "instagram":
-        ig_pair = (getenv("INSTAGRAM_CLIENT_ID"), getenv("INSTAGRAM_CLIENT_SECRET"))
+        ig_pair = (
+            getenv("INSTAGRAM_CLIENT_ID") or getenv("INSTAGRAM_APP_ID"),
+            getenv("INSTAGRAM_CLIENT_SECRET") or getenv("INSTAGRAM_APP_SECRET"),
+        )
         if any(ig_pair):
             return ig_pair
     if n == "x":
-        th_pair = (getenv("THREADS_CLIENT_ID"), getenv("THREADS_CLIENT_SECRET"))
+        th_pair = (
+            getenv("THREADS_CLIENT_ID") or getenv("THREADS_APP_ID"),
+            getenv("THREADS_CLIENT_SECRET") or getenv("THREADS_APP_SECRET"),
+        )
         if any(th_pair):
             return th_pair
     prefix = {"instagram": "META", "facebook": "META", "youtube": "GOOGLE"}.get(
@@ -54,7 +66,10 @@ def keys(n):
     if any(pair):
         return pair
     if prefix == "META":
-        return getenv("FACEBOOK_APP_ID"), getenv("FACEBOOK_APP_SECRET")
+        return (
+            getenv("FACEBOOK_CLIENT_ID") or getenv("FACEBOOK_APP_ID"),
+            getenv("FACEBOOK_CLIENT_SECRET") or getenv("FACEBOOK_APP_SECRET"),
+        )
     if prefix == "GOOGLE":
         return getenv("YOUTUBE_CLIENT_ID"), getenv("YOUTUBE_CLIENT_SECRET")
     return pair
@@ -72,9 +87,12 @@ def start(n, org, company, owner):
         redirect_uri=CALLBACK,
         state=state,
     )
-    if n == "facebook" and getenv("META_CONFIG_ID"):
-        params["config_id"] = getenv("META_CONFIG_ID")
-        params.pop("scope")
+    if n == "facebook":
+        if getenv("META_CONFIG_ID"):
+            params["config_id"] = getenv("META_CONFIG_ID")
+            params.pop("scope", None)
+        else:
+            params["auth_type"] = "rerequest"
     if n == "youtube":
         params.update(access_type="offline", prompt="consent select_account")
     q("DELETE FROM flows WHERE expires<?", now())
@@ -146,7 +164,7 @@ def discover(client, flow, code):
                     headers={"Authorization": "Bearer " + long["access_token"]},
                 )
             ).json()
-            for p in pages["data"]:
+            for p in pages.get("data", []):
                 if p.get("access_token"):
                     pic = (
                         ((p.get("picture") or {}).get("data") or {}).get("url")
