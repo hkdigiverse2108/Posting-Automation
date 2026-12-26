@@ -535,6 +535,9 @@ export default function Composer({
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 style={{ display: "none" }}
+                ref={(el) => {
+                  if (el) el.oncancel = (ev) => ev.stopPropagation();
+                }}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
