@@ -328,57 +328,79 @@ def youtube(c, a, p, m, t):
 
 
 def x(c, a, p, m, t):
-    root = "https://api.x.com/2/"
+    th_base = "https://graph.threads.net/v1.0"
+    root = f"{th_base}/{a['external']}"
     h = {"Authorization": "Bearer " + t}
-    body = {}
-    if p["caption"]:
-        body["text"] = p["caption"]
     items = p.get("media_items") or ([m] if m else [])
-    if items:
-        uploaded_ids = []
-        to_upload = items[:4] if all(not item["video"] for item in items) else items[:1]
-        for item in to_upload:
-            init = dict(
-                media_category="tweet_video" if item["video"] else "tweet_image",
-                media_type="video/mp4" if item["video"] else "image/jpeg",
-                total_bytes=item["size"],
-            )
-            ident = str(
-                check(c.post(url + "/initialize", headers=h, json=init)).json()["data"][
-                    "id"
-                ]
-            )
-            with path(item).open("rb") as f:
-                index = 0
-                while chunk := f.read(3 * 1024**2):
-                    check(
-                        c.post(
-                            url + "/" + ident + "/append",
-                            headers=h,
-                            json=dict(
-                                media=base64.b64encode(chunk).decode(), segment_index=index
-                            ),
-                        )
-                    )
-                    index += 1
-            final = check(
-                c.post(url + "/" + ident + "/finalize", headers=h, json={})
-            ).json()["data"]
-            if final.get("processing_info"):
-                poll(
-                    lambda ident=ident: check(
-                        c.get(
-                            url, params={"media_id": ident, "command": "STATUS"}, headers=h
-                        )
-                    ).json()["data"]["processing_info"]["state"],
-                    {"succeeded"},
-                    {"failed"},
+
+    def wait_threads_container(cid: str):
+        poll(
+            lambda: check(
+                c.get(
+                    f"{th_base}/{cid}",
+                    headers=h,
+                    params={"fields": "status,error_message"},
                 )
-            uploaded_ids.append(ident)
-        body["media"] = {"media_ids": uploaded_ids}
-    return "published", check(c.post(root + "tweets", headers=h, json=body)).json()[
-        "data"
-    ]["id"]
+            ).json().get("status"),
+            {"FINISHED", "PUBLISHED"},
+            {"ERROR", "EXPIRED"},
+        )
+
+    if len(items) > 1:
+        child_ids = []
+        for item in items[:20]:
+            is_vid = bool(item["video"])
+            child_opts = {
+                "media_type": "VIDEO" if is_vid else "IMAGE",
+                "video_url" if is_vid else "image_url": signed(item["id"]),
+                "is_carousel_item": "true",
+            }
+            cid = check(c.post(f"{root}/threads", headers=h, data=child_opts)).json()["id"]
+            wait_threads_container(cid)
+            child_ids.append(cid)
+        container = check(
+            c.post(
+                f"{root}/threads",
+                headers=h,
+                data={
+                    "media_type": "CAROUSEL",
+                    "children": ",".join(child_ids),
+                    "text": p["caption"],
+                },
+            )
+        ).json()["id"]
+        wait_threads_container(container)
+    elif len(items) == 1:
+        item = items[0]
+        is_vid = bool(item["video"])
+        opts = {
+            "media_type": "VIDEO" if is_vid else "IMAGE",
+            "video_url" if is_vid else "image_url": signed(item["id"]),
+            "text": p["caption"],
+        }
+        container = check(c.post(f"{root}/threads", headers=h, data=opts)).json()["id"]
+        wait_threads_container(container)
+    else:
+        container = check(
+            c.post(
+                f"{root}/threads",
+                headers=h,
+                data={"media_type": "TEXT", "text": p["caption"]},
+            )
+        ).json()["id"]
+
+    remote = check(
+        c.post(f"{root}/threads_publish", headers=h, data={"creation_id": container})
+    ).json()["id"]
+    try:
+        perma = check(
+            c.get(f"{th_base}/{remote}", headers=h, params={"fields": "permalink"})
+        ).json().get("permalink")
+        if perma:
+            return "published", perma
+    except Exception:
+        pass
+    return "published", remote
 
 
 def build_release_url(network: str, remote: str, kind: str = "") -> str:
@@ -393,8 +415,8 @@ def build_release_url(network: str, remote: str, kind: str = "") -> str:
             if kind == "reel"
             else f"https://www.youtube.com/watch?v={remote}"
         )
-    if network == "x":
-        return f"https://x.com/i/web/status/{remote}"
+    if network in ("x", "threads"):
+        return f"https://www.threads.net/post/{remote}"
     if network == "linkedin":
         return f"https://www.linkedin.com/feed/update/{remote}"
     if network == "facebook":

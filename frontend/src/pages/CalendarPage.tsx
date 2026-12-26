@@ -98,7 +98,9 @@ export default function CalendarPage({
         ? `https://www.youtube.com/shorts/${remote}`
         : `https://www.youtube.com/watch?v=${remote}`;
     }
-    if (network === "x") return `https://x.com/i/web/status/${remote}`;
+    if (network === "x" || network === "threads") {
+      return `https://www.threads.net/post/${remote}`;
+    }
     if (network === "linkedin") return `https://www.linkedin.com/feed/update/${remote}`;
     if (network === "threads") return `https://www.threads.net/post/${remote}`;
     return null;

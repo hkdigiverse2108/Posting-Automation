@@ -354,6 +354,21 @@ def resolve_post_urls(i: int, u=Depends(reader)):
                             updates.append((r["delivery_id"], perma))
                 except Exception:
                     pass
+            elif r["network"] == "x":
+                try:
+                    tok = bearer(client, dict(r))
+                    res = client.get(
+                        f"https://graph.threads.net/v1.0/{remote}",
+                        params={"fields": "permalink"},
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    if res.status_code == 200:
+                        perma = (res.json() or {}).get("permalink")
+                        if perma:
+                            resolved[r["delivery_id"]] = perma
+                            updates.append((r["delivery_id"], perma))
+                except Exception:
+                    pass
             elif r["network"] == "facebook":
                 try:
                     tok = bearer(client, dict(r))
