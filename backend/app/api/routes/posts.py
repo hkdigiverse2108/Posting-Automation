@@ -255,7 +255,7 @@ def retry(i: int, u=Depends(editor)):
 def post_stats(i: int, u=Depends(reader)):
     with db() as c:
         rows = c.execute(
-            """SELECT d.remote, a.id as account_id, a.network, a.token, a.refresh, a.expires
+            """SELECT d.remote, a.id, a.network, a.token, a.expires
                FROM deliveries d
                JOIN accounts a ON a.id = d.account
                WHERE d.post=? AND d.remote<>''""",
@@ -263,39 +263,40 @@ def post_stats(i: int, u=Depends(reader)):
         ).fetchall()
     totals = {"views": 0, "reach": 0, "saves": 0, "likes": 0, "comments": 0, "shares": 0}
     import httpx
-    from app.social.oauth import valid_token
-    for r in rows:
-        if r["network"] == "youtube" and r["remote"]:
-            try:
-                tok = valid_token(dict(r))
-                res = httpx.get(
-                    "https://www.googleapis.com/youtube/v3/videos",
-                    params={"part": "statistics", "id": r["remote"]},
-                    headers={"Authorization": "Bearer " + tok},
-                    timeout=10,
-                )
-                if res.status_code == 200:
-                    items = res.json().get("items") or []
-                    if items:
-                        st = items[0].get("statistics") or {}
-                        totals["views"] += int(st.get("viewCount", 0))
-                        totals["likes"] += int(st.get("likeCount", 0))
-                        totals["comments"] += int(st.get("commentCount", 0))
-                        totals["saves"] += int(st.get("favoriteCount", 0))
-            except Exception:
-                pass
+    from app.social.oauth import bearer
+
+    with httpx.Client(timeout=10) as client:
+        for r in rows:
+            if r["network"] == "youtube" and r["remote"]:
+                try:
+                    tok = bearer(client, dict(r))
+                    res = client.get(
+                        "https://www.googleapis.com/youtube/v3/videos",
+                        params={"part": "statistics", "id": r["remote"]},
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    if res.status_code == 200:
+                        items = res.json().get("items") or []
+                        if items:
+                            st = items[0].get("statistics") or {}
+                            totals["views"] += int(st.get("viewCount", 0))
+                            totals["likes"] += int(st.get("likeCount", 0))
+                            totals["comments"] += int(st.get("commentCount", 0))
+                            totals["saves"] += int(st.get("favoriteCount", 0))
+                except Exception:
+                    pass
     return totals
 
 
 @router.post("/posts/{i}/resolve-urls")
 def resolve_post_urls(i: int, u=Depends(reader)):
     import httpx
-    from app.social.oauth import valid_token
+    from app.social.oauth import bearer
     from app.social.publish import GRAPH
 
     with db() as c:
         rows = c.execute(
-            """SELECT d.id as delivery_id, d.remote, a.id as account_id, a.network, a.token, a.refresh, a.expires
+            """SELECT d.id as delivery_id, d.remote, a.id, a.network, a.token, a.expires
                FROM deliveries d
                JOIN accounts a ON a.id = d.account
                WHERE d.post=? AND d.remote<>''""",
@@ -304,50 +305,49 @@ def resolve_post_urls(i: int, u=Depends(reader)):
 
     resolved: dict[int, str] = {}
     updates: list[tuple[int, str]] = []
-    for r in rows:
-        remote = str(r["remote"] or "").strip()
-        if not remote:
-            continue
-        if remote.startswith("http://") or remote.startswith("https://"):
-            resolved[r["delivery_id"]] = remote
-            continue
-        if r["network"] == "instagram":
-            try:
-                tok = valid_token(dict(r))
-                ig_graph = (
-                    GRAPH.replace("graph.facebook.com", "graph.instagram.com")
-                    if tok.startswith("IG")
-                    else GRAPH
-                )
-                res = httpx.get(
-                    f"{ig_graph}/{remote}",
-                    params={"fields": "permalink"},
-                    headers={"Authorization": "Bearer " + tok},
-                    timeout=10,
-                )
-                if res.status_code == 200:
-                    perma = (res.json() or {}).get("permalink")
-                    if perma:
-                        resolved[r["delivery_id"]] = perma
-                        updates.append((r["delivery_id"], perma))
-            except Exception:
-                pass
-        elif r["network"] == "facebook":
-            try:
-                tok = valid_token(dict(r))
-                res = httpx.get(
-                    f"{GRAPH}/{remote}",
-                    params={"fields": "permalink_url"},
-                    headers={"Authorization": "Bearer " + tok},
-                    timeout=10,
-                )
-                if res.status_code == 200:
-                    perma = (res.json() or {}).get("permalink_url")
-                    if perma:
-                        resolved[r["delivery_id"]] = perma
-                        updates.append((r["delivery_id"], perma))
-            except Exception:
-                pass
+    with httpx.Client(timeout=10) as client:
+        for r in rows:
+            remote = str(r["remote"] or "").strip()
+            if not remote:
+                continue
+            if remote.startswith("http://") or remote.startswith("https://"):
+                resolved[r["delivery_id"]] = remote
+                continue
+            if r["network"] == "instagram":
+                try:
+                    tok = bearer(client, dict(r))
+                    ig_graph = (
+                        GRAPH.replace("graph.facebook.com", "graph.instagram.com")
+                        if tok.startswith("IG")
+                        else GRAPH
+                    )
+                    res = client.get(
+                        f"{ig_graph}/{remote}",
+                        params={"fields": "permalink"},
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    if res.status_code == 200:
+                        perma = (res.json() or {}).get("permalink")
+                        if perma:
+                            resolved[r["delivery_id"]] = perma
+                            updates.append((r["delivery_id"], perma))
+                except Exception:
+                    pass
+            elif r["network"] == "facebook":
+                try:
+                    tok = bearer(client, dict(r))
+                    res = client.get(
+                        f"{GRAPH}/{remote}",
+                        params={"fields": "permalink_url"},
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    if res.status_code == 200:
+                        perma = (res.json() or {}).get("permalink_url")
+                        if perma:
+                            resolved[r["delivery_id"]] = perma
+                            updates.append((r["delivery_id"], perma))
+                except Exception:
+                    pass
 
     if updates:
         with db() as c:
