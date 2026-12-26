@@ -26,7 +26,8 @@ export default function Accounts({
     [org, setOrg] = useState(""),
     [generatedUrl, setGeneratedUrl] = useState(""),
     [selection, select] = useState<{ network: Network; items: string[][] }>(),
-    [ids, setIds] = useState<string[]>([]);
+    [ids, setIds] = useState<string[]>([]),
+    [accQuery, setAccQuery] = useState("");
   const { run, error, err, busy } = useJob();
   useEffect(() => {
     if (pick)
@@ -41,28 +42,77 @@ export default function Accounts({
     notify("Accounts updated");
     close();
   };
-  if (pick)
+  if (pick) {
+    const filteredItems = (selection?.items || []).filter(([, n]) =>
+      !accQuery.trim() || n.toLowerCase().includes(accQuery.trim().toLowerCase()),
+    );
     return (
       <Modal close={close} title="Choose accounts">
         <div className="stack pad">
-          {selection?.items.map(([id, n]) => (
-            <label key={id} className="row">
+          {(selection?.items.length || 0) > 6 && (
+            <div className="row" style={{ gap: "8px", alignItems: "center" }}>
               <input
-                type="checkbox"
-                checked={ids.includes(id)}
-                onChange={() =>
-                  setIds(
-                    ids.includes(id)
-                      ? ids.filter((k) => k !== id)
-                      : [...ids, id],
-                  )
-                }
+                type="search"
+                placeholder="Search pages or accounts…"
+                value={accQuery}
+                onChange={(e) => setAccQuery(e.target.value)}
+                style={{ flex: 1 }}
               />
-              <Net n={selection.network} />
-              {n}
-              <small>{id}</small>
-            </label>
-          ))}
+              <button
+                type="button"
+                className="chip"
+                onClick={() => {
+                  const allIds = filteredItems.map(([id]) => id);
+                  const allSelected =
+                    allIds.length > 0 && allIds.every((id) => ids.includes(id));
+                  setIds(
+                    allSelected
+                      ? ids.filter((id) => !allIds.includes(id))
+                      : Array.from(new Set([...ids, ...allIds])),
+                  );
+                }}
+              >
+                {filteredItems.length > 0 &&
+                filteredItems.every(([id]) => ids.includes(id))
+                  ? "Clear"
+                  : "Select all"}
+              </button>
+            </div>
+          )}
+          <div className="stack" style={{ maxHeight: "360px", overflowY: "auto", gap: "8px" }}>
+            {filteredItems.map(([id, n, avatar]) => (
+              <label key={id} className="row" style={{ alignItems: "center", gap: "10px" }}>
+                <input
+                  type="checkbox"
+                  checked={ids.includes(id)}
+                  onChange={() =>
+                    setIds(
+                      ids.includes(id)
+                        ? ids.filter((k) => k !== id)
+                        : [...ids, id],
+                    )
+                  }
+                />
+                {avatar ? (
+                  <img
+                    src={avatar}
+                    alt=""
+                    style={{
+                      width: "28px",
+                      height: "28px",
+                      borderRadius: "50%",
+                      objectFit: "cover",
+                      flexShrink: 0,
+                      border: "1px solid var(--line, #e7e2d8)",
+                    }}
+                  />
+                ) : (
+                  <Net n={selection!.network} />
+                )}
+                <span style={{ fontWeight: 500 }}>{n}</span>
+              </label>
+            ))}
+          </div>
           <small>
             Existing accounts are reconnected in their original company.
           </small>
@@ -77,11 +127,12 @@ export default function Accounts({
               })
             }
           >
-            Connect selected
+            Connect selected ({ids.length})
           </button>
         </div>
       </Modal>
     );
+  }
   return (
     <Modal close={close} title={invite ? "Generate Connection URI" : "Add Channel"}>
       <div className="stack pad">

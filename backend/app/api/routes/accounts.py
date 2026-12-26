@@ -275,7 +275,13 @@ def selection(c, key, u):
 def options(key: str, u=Depends(admin)):
     with db() as c:
         data = selection(c, key, u)
-        return {**data, "items": [x[:2] for x in data["items"]]}
+        return {
+            **data,
+            "items": [
+                [x[0], x[1], x[4] if len(x) > 4 else ""]
+                for x in data["items"]
+            ],
+        }
 
 
 @router.post("/selection/{key}")
