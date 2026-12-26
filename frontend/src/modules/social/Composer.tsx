@@ -108,7 +108,8 @@ export default function Composer({
     [extraMedia, setExtraMedia] = useState<Asset[]>([]),
     [libraryMode, setLibraryMode] = useState<"main" | "add">("main"),
     [previewIdx, setPreviewIdx] = useState(0),
-    [rightTab, setRightTab] = useState<"preview" | "thumbnail">("preview");
+    [rightTab, setRightTab] = useState<"preview" | "thumbnail">("preview"),
+    [aiBusy, setAiBusy] = useState(false);
   const [ids, setIds] = useState<number[]>(
     p
       ? p.deliveries.map((d) => d.account)
@@ -230,6 +231,9 @@ export default function Composer({
   };
   const { run, error, err, busy } = useJob();
   const accounts = w.accounts.filter((a) => ids.includes(a.id));
+  const allCustomCaptions =
+    accounts.length > 0 &&
+    accounts.every((a) => custom[a.id]?.caption !== undefined);
   const restrictions = computeRestrictions(
     accounts.map((a) => a.network),
     kind,
@@ -734,15 +738,29 @@ export default function Composer({
       {!view && (
         <div className="stack">
           {accounts.map((a) => (
-            <div className="inline" key={a.id}>
-              <Net n={a.network} />
-              <span className="truncate">{a.name}</span>
-              <small>
-                {(accountSettings[a.id]?.postType as string) || format(a.network, kind)}
-                {custom[a.id]?.when &&
-                  " · " + custom[a.id].when?.replace("T", " ")}
-                {custom[a.id]?.caption !== undefined && " · Custom caption"}
-              </small>
+            <div className="stack" key={a.id} style={{ gap: "4px" }}>
+              <div className="inline">
+                <Net n={a.network} />
+                <span className="truncate">{a.name}</span>
+                <small>
+                  {(accountSettings[a.id]?.postType as string) || format(a.network, kind)}
+                  {custom[a.id]?.when &&
+                    " · " + custom[a.id].when?.replace("T", " ")}
+                  {custom[a.id]?.caption !== undefined && " · Custom caption"}
+                </small>
+              </div>
+              {custom[a.id]?.caption && (
+                <small
+                  style={{
+                    whiteSpace: "pre-wrap",
+                    opacity: 0.85,
+                    paddingLeft: "26px",
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {custom[a.id].caption}
+                </small>
+              )}
             </div>
           ))}
         </div>
@@ -1495,7 +1513,12 @@ export default function Composer({
             <textarea
               ref={captionRef}
               rows={4}
-              placeholder="Write your content…"
+              disabled={allCustomCaptions}
+              placeholder={
+                allCustomCaptions
+                  ? "Custom captions active for all selected accounts"
+                  : "Write your content…"
+              }
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
               onPaste={handleCaptionPaste}
@@ -1874,6 +1897,35 @@ export default function Composer({
             time={time}
             caption={caption}
             story={kind === "story"}
+            aiBusy={aiBusy}
+            onGenerateAi={async () => {
+              setAiBusy(true);
+              try {
+                const res = await api<{ captions: Record<string, string> }>(
+                  "/ai/captions",
+                  "POST",
+                  {
+                    title,
+                    base_caption: caption,
+                    kind,
+                    media_id: media?.id,
+                    platforms: accounts.map((a) => a.network),
+                  },
+                );
+                const next = { ...custom };
+                for (const a of accounts) {
+                  const gen = res.captions?.[a.network];
+                  if (gen) {
+                    next[a.id] = { ...(next[a.id] || {}), caption: gen };
+                  }
+                }
+                setCustom(next);
+              } catch (e) {
+                err((e as Error).message);
+              } finally {
+                setAiBusy(false);
+              }
+            }}
           />
           {withTimes && (
             <small>Clear custom times to publish immediately.</small>

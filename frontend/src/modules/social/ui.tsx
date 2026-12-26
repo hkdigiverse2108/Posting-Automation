@@ -117,7 +117,7 @@ export function Brand() {
       <span>
         <CalendarDays size={22} strokeWidth={2.3} />
       </span>
-      Planner
+      Posting
     </div>
   );
 }

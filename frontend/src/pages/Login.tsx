@@ -34,7 +34,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
           <p>
             {needsSetup
               ? "Set up your first administrator account. You can add more admins later."
-              : "Sign in to your Planner workspace."}
+              : "Sign in to your Posting workspace."}
           </p>
         </div>
         {needsSetup && (

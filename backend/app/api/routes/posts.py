@@ -252,6 +252,13 @@ def retry(i: int, u=Depends(editor)):
     cache_bump("posts:v")
 
 
+@router.post("/ai/captions")
+def generate_ai_captions(b: dict, u=Depends(reader)):
+    from app.social.ai_captions import generate_platform_captions
+
+    return {"captions": generate_platform_captions(b)}
+
+
 @router.get("/posts/{i}/stats")
 def post_stats(i: int, u=Depends(reader)):
     with db() as c:

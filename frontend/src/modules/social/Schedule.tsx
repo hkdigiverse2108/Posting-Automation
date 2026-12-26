@@ -180,6 +180,8 @@ export function Customise({
   time,
   caption,
   story,
+  onGenerateAi,
+  aiBusy,
 }: {
   accounts: Account[];
   values: Settings;
@@ -188,8 +190,10 @@ export function Customise({
   time: string;
   caption: string;
   story: boolean;
+  onGenerateAi?: () => void;
+  aiBusy?: boolean;
 }) {
-  if (accounts.length < 2 && !accounts.some((a) => values[a.id])) return null;
+  if (accounts.length < 1 && !accounts.some((a) => values[a.id])) return null;
   const total = accounts.filter(
     (a) =>
       values[a.id]?.when !== undefined || values[a.id]?.caption !== undefined,
@@ -201,10 +205,23 @@ export function Customise({
         Customise by account {total > 0 && " · " + total}
       </summary>
       <div className="stack">
-        <small>
-          Different times or captions create separate calendar posts. Each can
-          be edited independently.
-        </small>
+        <div className="bar" style={{ gap: "8px", flexWrap: "wrap" }}>
+          <small>
+            Different times or captions create separate calendar posts. Each can
+            be edited independently.
+          </small>
+          {onGenerateAi && (
+            <button
+              type="button"
+              className="primary"
+              disabled={aiBusy}
+              style={{ padding: "5px 12px", fontSize: "12px", borderRadius: "999px" }}
+              onClick={onGenerateAi}
+            >
+              {aiBusy ? "Generating…" : "✨ Generate AI Captions"}
+            </button>
+          )}
+        </div>
         {accounts.map((a) => {
           const current = values[a.id] || {};
           const change = (part: Settings[number]) =>
