@@ -500,6 +500,33 @@ export default function Sidebar({
                         </button>
                         <button
                           className="icon"
+                          title="Delete folder"
+                          aria-label={"Delete " + g.name}
+                          onClick={() =>
+                            setSidebarConfirm({
+                              title: `Delete "${g.name}"?`,
+                              message:
+                                "Any channels or media inside this folder will be moved out (not deleted).",
+                              confirmLabel: "Delete folder",
+                              danger: true,
+                              onConfirm: async () => {
+                                setSidebarConfirm(null);
+                                try {
+                                  await api("/companies/" + g.id, "DELETE");
+                                  if (scope.company === g.id) filter();
+                                  reload();
+                                  notify("Folder deleted");
+                                } catch (err) {
+                                  notify((err as Error).message);
+                                }
+                              },
+                            })
+                          }
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                        <button
+                          className="icon"
                           title="Add account"
                           onClick={() => manage(g.id)}
                         >

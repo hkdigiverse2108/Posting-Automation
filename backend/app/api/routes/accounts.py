@@ -122,15 +122,16 @@ def rename(i: int, b: Name, u=Depends(admin)):
 
 @router.delete("/companies/{i}")
 def remove(i: int, u=Depends(admin)):
-    if not q(
-        "DELETE FROM companies WHERE id=? AND NOT EXISTS(SELECT 1 FROM accounts WHERE company=?) AND NOT EXISTS(SELECT 1 FROM media_info WHERE company=?) RETURNING id",
-        i,
-        i,
-        i,
-    )[0]:
-        raise HTTPException(
-            409, "Move all accounts and filed media out of this company first."
-        )
+    if i <= 0:
+        raise HTTPException(400, "Cannot delete default group.")
+    with db(True) as c:
+        c.execute("UPDATE accounts SET company=0 WHERE company=?", (i,))
+        c.execute("UPDATE media_info SET company=0 WHERE company=?", (i,))
+        deleted = c.execute(
+            "DELETE FROM companies WHERE id=? RETURNING id", (i,)
+        ).fetchone()
+    if not deleted:
+        raise HTTPException(404, "Company not found.")
     cache_del("workspace")
     async_sync_mongo()
 
