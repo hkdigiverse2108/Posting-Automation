@@ -32,13 +32,12 @@ function WorkspacePage() {
   const owner = user?.role === "admin",
     edit = modules.includes("publish"),
     canView = edit || modules.includes("calendar");
-  const allowed = (Object.keys(pages) as Page[]).filter((k) =>
-    k === "team"
-      ? owner
-      : k === "dashboard"
-        ? modules.includes(k)
-        : canView,
-  );
+  const allowed = (Object.keys(pages) as Page[]).filter((k) => {
+    if (owner) return true;
+    if (k === "team") return false;
+    if (k === "calendar") return canView;
+    return modules.includes(k);
+  });
   const [target, jump] = useState<number>();
   const [page, go] = useState<Page | undefined>(() =>
     pageFromPath(window.location.pathname, allowed),

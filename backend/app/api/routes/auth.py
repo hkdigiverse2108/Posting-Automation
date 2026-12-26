@@ -11,7 +11,7 @@ from app.core.security import hp
 from app.db.cache import rate_limit_allow
 from app.db.database import db, q
 from app.db.mongo import async_sync_mongo
-from app.schemas.models import Login, SetupOwner
+from app.schemas.models import ChangePassword, Login, ProfileUpdate, SetupOwner
 
 router = APIRouter()
 
@@ -82,3 +82,31 @@ def logout(response: Response):
 @router.get("/me")
 def whoami(u=Depends(me)):
     return u
+
+
+@router.put("/me/profile")
+def update_profile(b: ProfileUpdate, u=Depends(me)):
+    with db(True) as c:
+        row = c.execute(
+            "UPDATE users SET name=?, title=? WHERE id=? RETURNING *",
+            (b.name.strip(), b.title.strip(), u["id"]),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "User not found")
+    async_sync_mongo()
+    return {"user": public(dict(row))}
+
+
+@router.post("/me/password")
+def change_password(b: ChangePassword, u=Depends(me)):
+    if b.new_password != b.confirm_password:
+        raise HTTPException(422, "New password and confirm password do not match.")
+    rows = q("SELECT password FROM users WHERE id=?", u["id"])[0]
+    if not rows:
+        raise HTTPException(404, "User not found")
+    saved = rows[0]["password"]
+    if not hmac.compare_digest(saved, hp(b.old_password, saved.split("$")[0])):
+        raise HTTPException(400, "Old password is incorrect.")
+    q("UPDATE users SET password=? WHERE id=?", hp(b.new_password), u["id"])
+    async_sync_mongo()
+    return {"ok": True}

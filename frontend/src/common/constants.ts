@@ -1,6 +1,8 @@
 export const MODS: Record<string, string> = {
-  calendar: "View calendar",
+  calendar: "Calendar",
   publish: "Schedule & upload",
-  dashboard: "Task overview",
-  tasks: "Manage tasks",
+  media: "Media library",
+  hrms: "HRMS CC",
+  dashboard: "Analytics",
+  logs: "Logs",
 };

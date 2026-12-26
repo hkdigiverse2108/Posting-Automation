@@ -11,7 +11,7 @@ class Login(BaseModel):
 class SetupOwner(BaseModel):
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
-    password: str = Field(min_length=12, max_length=128)
+    password: str = Field(min_length=1, max_length=128, pattern=r"\S")
 
 
 class Sub(BaseModel):
@@ -19,8 +19,19 @@ class Sub(BaseModel):
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
     title: str = ""
-    password: str = Field(min_length=12, max_length=128)
+    password: str = Field(min_length=1, max_length=128, pattern=r"\S")
     modules: list[str]
+
+
+class ProfileUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    title: str = Field(default="", max_length=80)
+
+
+class ChangePassword(BaseModel):
+    old_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128, pattern=r"\S")
+    confirm_password: str = Field(min_length=1, max_length=128)
 
 
 class Mods(BaseModel):

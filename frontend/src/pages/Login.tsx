@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import AuthLayout from "../components/layout/AuthLayout";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
@@ -48,18 +49,36 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
         </label>
         <label>
           Password
-          <input
-            name="password"
-            type={show ? "text" : "password"}
-            required
-            minLength={needsSetup ? 12 : undefined}
-            placeholder={needsSetup ? "At least 12 characters" : undefined}
-            autoComplete={needsSetup ? "new-password" : "current-password"}
-          />
-        </label>
-        <label className="row">
-          <input type="checkbox" onChange={() => setShow(!show)} />
-          Show password
+          <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+            <input
+              name="password"
+              type={show ? "text" : "password"}
+              required
+              autoComplete={needsSetup ? "new-password" : "current-password"}
+              style={{ width: "100%", paddingRight: "40px" }}
+            />
+            <button
+              type="button"
+              aria-label={show ? "Hide password" : "Show password"}
+              title={show ? "Hide password" : "Show password"}
+              onClick={() => setShow((v) => !v)}
+              style={{
+                position: "absolute",
+                right: "8px",
+                background: "transparent",
+                border: "none",
+                padding: "4px",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                color: "inherit",
+                opacity: 0.7,
+              }}
+            >
+              {show ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
         </label>
         {err && <p className="err" role="alert">{err}</p>}
         <button className="dark" disabled={busy} aria-busy={busy}>
