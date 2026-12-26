@@ -82,13 +82,16 @@ function WorkspacePage() {
       manage(0);
     }
     const connStatus = query.get("connection");
+    const connReason = query.get("reason");
     if (connStatus === "empty") {
       notify(
-        "No pages or accounts found. Make sure you granted Page permissions and selected at least one Page.",
+        "No pages or accounts found. Make sure you granted Page/Channel permissions and selected at least one.",
       );
     } else if (connStatus) {
       notify(
-        "Connection unsuccessful. Check permissions, app configuration and available accounts.",
+        connReason
+          ? `Connection failed: ${connReason}`
+          : "Connection unsuccessful. Check permissions, app configuration and available accounts.",
       );
     }
     if (location.search) history.replaceState(null, "", location.pathname);

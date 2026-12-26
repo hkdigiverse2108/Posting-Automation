@@ -245,8 +245,13 @@ def callback(state: str = "", code: str = ""):
     try:
         with httpx.Client(timeout=25) as client:
             items = list(discover(client, flow, code))
-    except Exception:
-        return RedirectResponse("/?connection=failed")
+    except Exception as exc:
+        import logging
+        from urllib.parse import quote
+
+        logging.exception("OAuth callback failed for %s: %s", flow.get("n"), exc)
+        reason = quote(str(exc)[:140])
+        return RedirectResponse(f"/?connection=failed&reason={reason}")
     if not items:
         return RedirectResponse("/?connection=empty")
     key = secrets.token_urlsafe(32)
