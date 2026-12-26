@@ -323,6 +323,7 @@ export default function Composer({
         "Incompatible destinations were deselected. Review the remaining accounts.",
       );
     } else err("");
+    if (k !== "video" && k !== "reel") setRightTab("preview");
     setKind(k);
   }
   const choose = (m: Asset | CatalogFile) => {
@@ -454,7 +455,122 @@ export default function Composer({
         </div>
         <small>{kinds[kind]}</small>
       </div>
-      <div className={"preview " + kind} style={{ position: "relative" }}>
+      {rightTab === "thumbnail" && (kind === "video" || kind === "reel") ? (
+        <div
+          className="stack"
+          style={{
+            gap: "12px",
+            padding: "12px",
+            borderRadius: "12px",
+            border: "1px solid var(--line, #e7e2d8)",
+            background: "var(--card, #ffffff)",
+          }}
+        >
+          <div className="bar" style={{ padding: 0 }}>
+            <b style={{ fontSize: "13px" }}>Thumbnail / Cover</b>
+            <small style={{ opacity: 0.7 }}>
+              {thumbnail ? "Custom cover" : defaultThumb ? "Auto preview" : "Optional"}
+            </small>
+          </div>
+          {(thumbnail || defaultThumb) ? (
+            <div
+              style={{
+                width: "100%",
+                height: "320px",
+                borderRadius: "10px",
+                background: "#181614",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+                border: "1px solid var(--line, #e7e2d8)",
+              }}
+            >
+              <img
+                src={thumbnail || defaultThumb}
+                alt="Post thumbnail cover"
+                style={{
+                  maxWidth: "100%",
+                  maxHeight: "100%",
+                  width: "auto",
+                  height: "auto",
+                  objectFit: "contain",
+                  display: "block",
+                }}
+              />
+            </div>
+          ) : (
+            <div
+              style={{
+                width: "100%",
+                height: "220px",
+                borderRadius: "10px",
+                background: "var(--soft, #f3efe6)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "13px",
+                opacity: 0.75,
+              }}
+            >
+              Upload a video or cover image to preview thumbnail
+            </div>
+          )}
+          <div className="row" style={{ gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <label
+              className="outline"
+              style={{
+                padding: "6px 12px",
+                fontSize: "12.5px",
+                borderRadius: "8px",
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+                border: "1px solid var(--line, #e7e2d8)",
+              }}
+            >
+              Upload image
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === "string") setThumbnail(reader.result);
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+            </label>
+            {media?.video && (
+              <button
+                type="button"
+                className="outline"
+                style={{ padding: "6px 12px", fontSize: "12.5px" }}
+                onClick={openVideoScrubber}
+              >
+                Pick from video
+              </button>
+            )}
+            {thumbnail && (
+              <button
+                type="button"
+                className="link"
+                style={{ fontSize: "12.5px" }}
+                onClick={() => setThumbnail("")}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className={"preview " + kind} style={{ position: "relative" }}>
         {media ? (
           (() => {
             const allMedia = [media, ...extraMedia];
@@ -606,104 +722,6 @@ export default function Composer({
           {media.video ? " · " + Math.round(media.duration) + "s" : ""}
         </small>
       )}
-      {!view && rightTab === "thumbnail" && (media?.video || kind === "video" || kind === "reel" || thumbnail) && (
-        <div
-          className="stack"
-          style={{
-            gap: "8px",
-            padding: "10px",
-            borderRadius: "12px",
-            border: "1px solid var(--line, #e7e2d8)",
-            background: "var(--card, #ffffff)",
-          }}
-        >
-          <div className="bar" style={{ padding: 0 }}>
-            <b style={{ fontSize: "12.5px" }}>Thumbnail / Cover</b>
-            <small style={{ opacity: 0.7 }}>
-              {thumbnail ? "Custom cover" : defaultThumb ? "Auto preview" : "Optional"}
-            </small>
-          </div>
-          {(thumbnail || defaultThumb) && (
-            <div
-              style={{
-                width: "100%",
-                height: "190px",
-                borderRadius: "10px",
-                background: "#181614",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                overflow: "hidden",
-                border: "1px solid var(--line, #e7e2d8)",
-              }}
-            >
-              <img
-                src={thumbnail || defaultThumb}
-                alt="Post thumbnail cover"
-                style={{
-                  maxWidth: "100%",
-                  maxHeight: "100%",
-                  width: "auto",
-                  height: "auto",
-                  objectFit: "contain",
-                  display: "block",
-                }}
-              />
-            </div>
-          )}
-          <div className="row" style={{ gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
-            <label
-              className="outline"
-              style={{
-                padding: "5px 10px",
-                fontSize: "12px",
-                borderRadius: "8px",
-                cursor: "pointer",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "5px",
-                border: "1px solid var(--line, #e7e2d8)",
-              }}
-            >
-              Upload image
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                style={{ display: "none" }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () => {
-                    if (typeof reader.result === "string") setThumbnail(reader.result);
-                  };
-                  reader.readAsDataURL(file);
-                }}
-              />
-            </label>
-            {media?.video && (
-              <button
-                type="button"
-                className="outline"
-                style={{ padding: "5px 10px", fontSize: "12px" }}
-                onClick={openVideoScrubber}
-              >
-                Pick from video
-              </button>
-            )}
-            {thumbnail && (
-              <button
-                type="button"
-                className="link"
-                style={{ fontSize: "12px" }}
-                onClick={() => setThumbnail("")}
-              >
-                Reset
-              </button>
-            )}
-          </div>
-        </div>
-      )}
       {!view && (
         <div className="stack">
           {accounts.map((a) => (
@@ -719,6 +737,8 @@ export default function Composer({
             </div>
           ))}
         </div>
+      )}
+        </>
       )}
     </section>
   );

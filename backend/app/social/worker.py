@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 import logging
 from os import getenv
 from threading import Event, Thread
@@ -42,7 +43,26 @@ def claim():
         ).fetchone()
         post = c.execute("SELECT * FROM posts WHERE id=?", (row["post"],)).fetchone()
         media = c.execute("SELECT * FROM media WHERE id=?", (post["media"],)).fetchone()
-        return row["id"], dict(account), dict(post), dict(media) if media else None
+        post_dict = dict(post)
+        raw_ids = post_dict.get("media_ids") or "[]"
+        try:
+            ids_list = json.loads(raw_ids) if isinstance(raw_ids, str) else list(raw_ids)
+        except Exception:
+            ids_list = []
+        if not ids_list and post_dict.get("media"):
+            ids_list = [post_dict["media"]]
+        if ids_list:
+            placeholders = ",".join("?" for _ in ids_list)
+            mrows = {
+                r["id"]: dict(r)
+                for r in c.execute(
+                    f"SELECT * FROM media WHERE id IN ({placeholders})", tuple(ids_list)
+                ).fetchall()
+            }
+            post_dict["media_items"] = [mrows[mid] for mid in ids_list if mid in mrows]
+        else:
+            post_dict["media_items"] = []
+        return row["id"], dict(account), post_dict, dict(media) if media else None
 
 
 def tick():

@@ -1,6 +1,7 @@
 """One delivery per call. Only report what the provider has acknowledged."""
 
 import base64
+import json
 import re
 import time
 from urllib.parse import quote, urlsplit
@@ -37,22 +38,54 @@ def instagram(c, a, p, m, t):
     ig_graph = GRAPH.replace("graph.facebook.com", "graph.instagram.com") if t.startswith("IG") else GRAPH
     root = ig_graph + "/" + a["external"]
     h = {"Authorization": "Bearer " + t}
-    video = m["video"]
-    options = {"video_url" if video else "image_url": signed(m["id"])}
-    if p["kind"] == "story":
-        options["media_type"] = "STORIES"
+    items = p.get("media_items") or ([m] if m else [])
+
+    def wait_container(cid: str):
+        poll(
+            lambda: check(
+                c.get(ig_graph + "/" + cid, headers=h, params={"fields": "status_code"})
+            ).json()["status_code"],
+            {"FINISHED"},
+            {"ERROR", "EXPIRED"},
+        )
+
+    if len(items) > 1 and p["kind"] != "story":
+        child_ids = []
+        for item in items[:10]:
+            is_vid = bool(item["video"])
+            child_opts = {
+                "video_url" if is_vid else "image_url": signed(item["id"]),
+                "is_carousel_item": "true",
+            }
+            if is_vid:
+                child_opts["media_type"] = "VIDEO"
+            cid = check(c.post(root + "/media", headers=h, data=child_opts)).json()["id"]
+            wait_container(cid)
+            child_ids.append(cid)
+        container = check(
+            c.post(
+                root + "/media",
+                headers=h,
+                data={
+                    "media_type": "CAROUSEL",
+                    "children": ",".join(child_ids),
+                    "caption": p["caption"],
+                },
+            )
+        ).json()["id"]
+        wait_container(container)
     else:
-        options["caption"] = p["caption"]
-        if video:
-            options.update(media_type="REELS", share_to_feed="true")
-    container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
-    poll(
-        lambda: check(
-            c.get(ig_graph + "/" + container, headers=h, params={"fields": "status_code"})
-        ).json()["status_code"],
-        {"FINISHED"},
-        {"ERROR", "EXPIRED"},
-    )
+        video = m["video"]
+        options = {"video_url" if video else "image_url": signed(m["id"])}
+        if p["kind"] == "story":
+            options["media_type"] = "STORIES"
+        else:
+            options["caption"] = p["caption"]
+            if video:
+                options.update(media_type="REELS", share_to_feed="true")
+        container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
+        wait_container(container)
+
     remote = check(
         c.post(root + "/media_publish", headers=h, data={"creation_id": container})
     ).json()["id"]
@@ -94,6 +127,15 @@ def facebook(c, a, p, m, t):
         return remote_id
 
     story = p["kind"] == "story"
+    items = p.get("media_items") or ([m] if m else [])
+    if len(items) > 1 and not story and all(not item["video"] for item in items):
+        attached = {}
+        for idx, item in enumerate(items[:10]):
+            pid = post("photos", published="false", url=signed(item["id"]))["id"]
+            attached[f"attached_media[{idx}]"] = json.dumps({"media_fbid": pid})
+        return "published", with_permalink(
+            post("feed", message=p["caption"], **attached)["id"]
+        )
     if not m:
         return "published", with_permalink(post("feed", message=p["caption"])["id"])
     if not m["video"]:
@@ -160,7 +202,28 @@ def linkedin(c, a, p, m, t):
         lifecycleState="PUBLISHED",
         isReshareDisabledByAuthor=False,
     )
-    if m:
+    items = p.get("media_items") or ([m] if m else [])
+    if len(items) > 1 and all(not item["video"] for item in items):
+        image_urns = []
+        for item in items[:20]:
+            value = post(
+                "images?action=initializeUpload",
+                {"initializeUploadRequest": {"owner": owner}},
+            ).json()["value"]
+            urn = value["image"]
+            with path(item).open("rb") as f:
+                check(
+                    c.put(
+                        upload_url(value["uploadUrl"], "linkedin.com"),
+                        headers={**auth, "Content-Type": "image/jpeg"},
+                        content=f.read(),
+                    )
+                )
+            image_urns.append(urn)
+        payload["content"] = {
+            "multiImage": {"images": [{"id": u} for u in image_urns]}
+        }
+    elif m:
         init = {"owner": owner}
         if m["video"]:
             init.update(
@@ -270,45 +333,49 @@ def x(c, a, p, m, t):
     body = {}
     if p["caption"]:
         body["text"] = p["caption"]
-    if m:
-        url = root + "media/upload"
-        init = dict(
-            media_category="tweet_video" if m["video"] else "tweet_image",
-            media_type="video/mp4" if m["video"] else "image/jpeg",
-            total_bytes=m["size"],
-        )
-        ident = str(
-            check(c.post(url + "/initialize", headers=h, json=init)).json()["data"][
-                "id"
-            ]
-        )
-        with path(m).open("rb") as f:
-            index = 0
-            while chunk := f.read(3 * 1024**2):
-                check(
-                    c.post(
-                        url + "/" + ident + "/append",
-                        headers=h,
-                        json=dict(
-                            media=base64.b64encode(chunk).decode(), segment_index=index
-                        ),
-                    )
-                )
-                index += 1
-        final = check(
-            c.post(url + "/" + ident + "/finalize", headers=h, json={})
-        ).json()["data"]
-        if final.get("processing_info"):
-            poll(
-                lambda: check(
-                    c.get(
-                        url, params={"media_id": ident, "command": "STATUS"}, headers=h
-                    )
-                ).json()["data"]["processing_info"]["state"],
-                {"succeeded"},
-                {"failed"},
+    items = p.get("media_items") or ([m] if m else [])
+    if items:
+        uploaded_ids = []
+        to_upload = items[:4] if all(not item["video"] for item in items) else items[:1]
+        for item in to_upload:
+            init = dict(
+                media_category="tweet_video" if item["video"] else "tweet_image",
+                media_type="video/mp4" if item["video"] else "image/jpeg",
+                total_bytes=item["size"],
             )
-        body["media"] = {"media_ids": [ident]}
+            ident = str(
+                check(c.post(url + "/initialize", headers=h, json=init)).json()["data"][
+                    "id"
+                ]
+            )
+            with path(item).open("rb") as f:
+                index = 0
+                while chunk := f.read(3 * 1024**2):
+                    check(
+                        c.post(
+                            url + "/" + ident + "/append",
+                            headers=h,
+                            json=dict(
+                                media=base64.b64encode(chunk).decode(), segment_index=index
+                            ),
+                        )
+                    )
+                    index += 1
+            final = check(
+                c.post(url + "/" + ident + "/finalize", headers=h, json={})
+            ).json()["data"]
+            if final.get("processing_info"):
+                poll(
+                    lambda ident=ident: check(
+                        c.get(
+                            url, params={"media_id": ident, "command": "STATUS"}, headers=h
+                        )
+                    ).json()["data"]["processing_info"]["state"],
+                    {"succeeded"},
+                    {"failed"},
+                )
+            uploaded_ids.append(ident)
+        body["media"] = {"media_ids": uploaded_ids}
     return "published", check(c.post(root + "tweets", headers=h, json=body)).json()[
         "data"
     ]["id"]
