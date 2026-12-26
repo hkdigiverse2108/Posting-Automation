@@ -137,13 +137,14 @@ export function State({ s }: { s: string }) {
     </span>
   );
 }
-export function Preview({ m }: { m: Asset }) {
+export function Preview({ m, poster }: { m: Asset; poster?: string }) {
   return m.video ? (
     <video
       controls
       playsInline
-      poster={mediaUrl(m.id, true)}
+      poster={poster || mediaUrl(m.id, true)}
       src={mediaUrl(m.id)}
+      onEnded={(e) => e.currentTarget.load()}
     />
   ) : (
     <img src={mediaUrl(m.id)} alt={m.name} />

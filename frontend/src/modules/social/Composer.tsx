@@ -31,6 +31,7 @@ import {
 } from "./ui";
 import { Customise, QuickTimes, zone, timestamp, defaultTimeForDate, type Settings } from "./Schedule";
 import { DatePicker, TimePicker, Select } from "./DateTimePicker";
+import { computeRestrictions, validateAttachments } from "./platformRules";
 import { kindOf, nameOf } from "./fileTools";
 import Library from "./Library";
 import { UploadButton } from "./MediaFile";
@@ -103,7 +104,8 @@ export default function Composer({
     ),
     [extraMedia, setExtraMedia] = useState<Asset[]>([]),
     [libraryMode, setLibraryMode] = useState<"main" | "add">("main"),
-    [previewIdx, setPreviewIdx] = useState(0);
+    [previewIdx, setPreviewIdx] = useState(0),
+    [rightTab, setRightTab] = useState<"preview" | "thumbnail">("preview");
   const [ids, setIds] = useState<number[]>(
     p
       ? p.deliveries.map((d) => d.account)
@@ -223,6 +225,10 @@ export default function Composer({
   };
   const { run, error, err, busy } = useJob();
   const accounts = w.accounts.filter((a) => ids.includes(a.id));
+  const restrictions = computeRestrictions(
+    accounts.map((a) => a.network),
+    kind,
+  );
   const common =
     accounts.length && accounts.every((a) => a.company === accounts[0].company)
       ? accounts[0].company
@@ -401,7 +407,51 @@ export default function Composer({
   const preview = (
     <section className="proof">
       <div className="bar">
-        <b>{view ? "Content" : "Preview"}</b>
+        <div
+          className="row"
+          style={{
+            gap: "2px",
+            padding: "3px",
+            borderRadius: "10px",
+            background: "var(--soft, #f3efe6)",
+            border: "1px solid var(--line, #e7e2d8)",
+          }}
+        >
+          <button
+            type="button"
+            className={rightTab === "preview" ? "" : "link"}
+            style={{
+              padding: "5px 12px",
+              fontSize: "12.5px",
+              borderRadius: "7px",
+              background: rightTab === "preview" ? "var(--card, #fff)" : "transparent",
+              color: "var(--ink, #1c1917)",
+              fontWeight: rightTab === "preview" ? 600 : 500,
+              boxShadow: rightTab === "preview" ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+            }}
+            onClick={() => setRightTab("preview")}
+          >
+            {view ? "Content" : "Preview"}
+          </button>
+          {(kind === "video" || kind === "reel") && (
+            <button
+              type="button"
+              className={rightTab === "thumbnail" ? "" : "link"}
+              style={{
+                padding: "5px 12px",
+                fontSize: "12.5px",
+                borderRadius: "7px",
+                background: rightTab === "thumbnail" ? "var(--card, #fff)" : "transparent",
+                color: "var(--ink, #1c1917)",
+                fontWeight: rightTab === "thumbnail" ? 600 : 500,
+                boxShadow: rightTab === "thumbnail" ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+              }}
+              onClick={() => setRightTab("thumbnail")}
+            >
+              Thumbnail
+            </button>
+          )}
+        </div>
         <small>{kinds[kind]}</small>
       </div>
       <div className={"preview " + kind} style={{ position: "relative" }}>
@@ -411,7 +461,7 @@ export default function Composer({
             const idx = Math.min(previewIdx, allMedia.length - 1);
             return (
               <>
-                <Preview m={allMedia[idx]} />
+                <Preview m={allMedia[idx]} poster={thumbnail || undefined} />
                 {allMedia.length > 1 && (
                   <>
                     <button
@@ -506,10 +556,36 @@ export default function Composer({
             {kind === "text" ? (
               <b>{title || "Text post"}</b>
             ) : (
-              <>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  setLibraryMode("main");
+                  changeFolder(destination);
+                  pick(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setLibraryMode("main");
+                    changeFolder(destination);
+                    pick(true);
+                  }
+                }}
+                style={{
+                  cursor: "pointer",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "6px",
+                  width: "100%",
+                  height: "100%",
+                }}
+              >
                 <Images />
                 <span>Upload or choose media</span>
-              </>
+              </div>
             )}
           </div>
         )}
@@ -530,7 +606,7 @@ export default function Composer({
           {media.video ? " · " + Math.round(media.duration) + "s" : ""}
         </small>
       )}
-      {!view && (media?.video || kind === "video" || kind === "reel" || thumbnail) && (
+      {!view && rightTab === "thumbnail" && (media?.video || kind === "video" || kind === "reel" || thumbnail) && (
         <div
           className="stack"
           style={{
@@ -1278,20 +1354,23 @@ export default function Composer({
                   <Images />
                   Library
                 </button>
-                {kind === "image" && media && (
-                  <button
-                    type="button"
-                    className="outline"
-                    disabled={busy || uploading}
-                    onClick={() => {
-                      setLibraryMode("add");
-                      changeFolder(destination);
-                      pick(true);
-                    }}
-                  >
-                    + Add image
-                  </button>
-                )}
+                {kind === "image" &&
+                  media &&
+                  1 + extraMedia.length < restrictions.maxTotal &&
+                  restrictions.maxImages > 1 && (
+                    <button
+                      type="button"
+                      className="outline"
+                      disabled={busy || uploading}
+                      onClick={() => {
+                        setLibraryMode("add");
+                        changeFolder(destination);
+                        pick(true);
+                      }}
+                    >
+                      + Add image ({1 + extraMedia.length}/{restrictions.maxTotal})
+                    </button>
+                  )}
                 {media && (
                   <button
                     aria-label="Remove attachment"
@@ -1818,7 +1897,19 @@ export default function Composer({
       {library && (
         <Modal wide title="Choose media" close={() => pick(false)}>
           <div className="pad">
-            <Library scope={folder} setScope={changeFolder} onPick={choose} />
+            <Library
+              scope={folder}
+              setScope={changeFolder}
+              onPick={choose}
+              onPickMany={(picked) => {
+                if (!picked.length) return;
+                setMedia(picked[0]);
+                setExtraMedia(picked.slice(1));
+                setPreviewIdx(0);
+                setLibraryMode("main");
+                pick(false);
+              }}
+            />
           </div>
         </Modal>
       )}

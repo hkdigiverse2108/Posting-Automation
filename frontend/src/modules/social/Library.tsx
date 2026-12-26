@@ -63,6 +63,7 @@ type Props = {
   setScope: (scope: Scope) => void;
   refresh?: number;
   onPick?: (m: Asset) => void;
+  onPickMany?: (items: Asset[]) => void;
   openPost?: (p: Post) => void;
   reuse?: (f: CatalogFile) => void;
 };
@@ -324,11 +325,77 @@ export default function Library({
   scope,
   setScope,
   onPick,
+  onPickMany,
   openPost,
   reuse,
   refresh = 0,
 }: Props) {
   const { w, edit, notify } = useHub();
+  const catalogMapRef = useRef<Map<string, Asset>>(new Map());
+  const [dragAssets, setDragAssets] = useState<Asset[]>([]),
+    [draggingSelect, setDraggingSelect] = useState(false),
+    [dragConfirm, setDragConfirm] = useState<Asset[] | null>(null),
+    [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+
+  useEffect(() => {
+    if (!draggingSelect) return;
+    const onMove = (e: MouseEvent) => {
+      setMarquee((m) => {
+        if (!m) return null;
+        const next = { ...m, x2: e.clientX, y2: e.clientY };
+        const box = {
+          left: Math.min(next.x1, next.x2),
+          right: Math.max(next.x1, next.x2),
+          top: Math.min(next.y1, next.y2),
+          bottom: Math.max(next.y1, next.y2),
+        };
+        const nodes = document.querySelectorAll("[data-media-id]");
+        const hit: Asset[] = [];
+        nodes.forEach((el) => {
+          const r = el.getBoundingClientRect();
+          if (
+            r.left < box.right &&
+            r.right > box.left &&
+            r.top < box.bottom &&
+            r.bottom > box.top
+          ) {
+            const id = el.getAttribute("data-media-id");
+            const found = id ? catalogMapRef.current.get(id) : undefined;
+            if (found) hit.push(found);
+          }
+        });
+        setDragAssets(hit);
+        return next;
+      });
+      const dlgs = document.querySelectorAll("dialog[open]");
+      const dlg = dlgs[dlgs.length - 1] as HTMLElement | undefined;
+      if (dlg) {
+        const rect = dlg.getBoundingClientRect();
+        const delta =
+          e.clientY > rect.bottom - 70 ? 22 : e.clientY < rect.top + 70 ? -22 : 0;
+        if (delta) {
+          dlg.scrollTop += delta;
+          const inner = dlg.querySelector(".pad, .catalog") as HTMLElement | null;
+          if (inner) inner.scrollTop += delta;
+        }
+      }
+    };
+    const onUp = () => {
+      setDraggingSelect(false);
+      setMarquee(null);
+      if (dragAssets.length > 1 && onPickMany) {
+        setDragConfirm(dragAssets);
+        return;
+      }
+      setDragAssets([]);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [draggingSelect, dragAssets, onPickMany]);
   const [query, text] = useState(""),
     [kind, setKind] = useState(""),
     [order, sort] = useState("recent"),
@@ -432,7 +499,18 @@ export default function Library({
     notify(m ? "Media uploaded" : "File details saved");
   }
   return (
-    <div className={"catalog stack " + (onPick ? "picker" : "")}>
+    <div
+      className={"catalog stack " + (onPick ? "picker" : "")}
+      style={{ userSelect: onPickMany ? "none" : undefined }}
+      onMouseDown={(e) => {
+        if (!onPickMany || e.button !== 0) return;
+        const tag = (e.target as HTMLElement).tagName;
+        if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+        setDraggingSelect(true);
+        setDragAssets([]);
+        setMarquee({ x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY });
+      }}
+    >
       <div className="bar media-heading">
         {!onPick && <h1>Media library</h1>}
         <div className="row catalog-actions">
@@ -585,21 +663,89 @@ export default function Library({
             <button onClick={() => update(v + 1)}>Retry</button>
           </p>
         )}
-        <div className={"asset-grid " + (rows ? "asset-rows" : "")}>
+        <div
+          className={"asset-grid " + (rows ? "asset-rows" : "")}
+          style={{ userSelect: onPickMany ? "none" : undefined }}
+          onMouseDown={(e) => {
+            if (!onPickMany || e.button !== 0) return;
+            setDraggingSelect(true);
+            setDragAssets([]);
+            setMarquee({ x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY });
+          }}
+        >
           {data?.items.map((item) => (
-            <Item
-              item={item}
+            <div
               key={item.id}
-              scope={scope}
-              network={filters.network}
-              state={filters.status}
-              open={() => {
-                if ("kinds" in item) {
-                  if (onPick) onPick(item);
-                  else pick(item);
-                } else openPost?.(item);
+              data-media-id={"kinds" in item ? String(item.id) : undefined}
+              ref={() => {
+                if ("kinds" in item) catalogMapRef.current.set(String(item.id), item);
               }}
-            />
+              style={{
+                position: "relative",
+                borderRadius: "12px",
+                outline: dragAssets.some((x) => x.id === item.id)
+                  ? "2.5px solid var(--ink, #1c1917)"
+                  : "2.5px solid transparent",
+                transform: dragAssets.some((x) => x.id === item.id)
+                  ? "scale(0.97)"
+                  : "scale(1)",
+                boxShadow: dragAssets.some((x) => x.id === item.id)
+                  ? "0 8px 20px rgba(28, 25, 23, 0.14)"
+                  : "none",
+                transition:
+                  "transform 0.14s ease, box-shadow 0.14s ease, outline-color 0.14s ease",
+                userSelect: onPickMany ? "none" : undefined,
+              }}
+              onMouseDown={(e) => {
+                if (!onPickMany || !("kinds" in item)) return;
+                setDraggingSelect(true);
+                setDragAssets([item]);
+                setMarquee({ x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY });
+              }}
+              onMouseEnter={() => {
+                if (!draggingSelect || !onPickMany || !("kinds" in item)) return;
+                setDragAssets((prev) =>
+                  prev.some((x) => x.id === item.id) ? prev : [...prev, item],
+                );
+              }}
+            >
+              {dragAssets.some((x) => x.id === item.id) && (
+                <span
+                  style={{
+                    position: "absolute",
+                    top: "8px",
+                    right: "8px",
+                    zIndex: 3,
+                    width: "22px",
+                    height: "22px",
+                    borderRadius: "999px",
+                    background: "var(--ink, #1c1917)",
+                    color: "#fff",
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    boxShadow: "0 2px 6px rgba(0,0,0,0.22)",
+                    pointerEvents: "none",
+                  }}
+                >
+                  {dragAssets.findIndex((x) => x.id === item.id) + 1}
+                </span>
+              )}
+              <Item
+                item={item}
+                scope={scope}
+                network={filters.network}
+                state={filters.status}
+                open={() => {
+                  if ("kinds" in item) {
+                    if (onPick) onPick(item);
+                    else pick(item);
+                  } else openPost?.(item);
+                }}
+              />
+            </div>
           ))}
         </div>
         {!loading && !error && !total && (
@@ -747,6 +893,69 @@ export default function Library({
           }}
         />
       )}
+      {marquee && (
+        <div
+          style={{
+            position: "fixed",
+            left: Math.min(marquee.x1, marquee.x2),
+            top: Math.min(marquee.y1, marquee.y2),
+            width: Math.abs(marquee.x2 - marquee.x1),
+            height: Math.abs(marquee.y2 - marquee.y1),
+            border: "1.5px solid var(--ink, #1c1917)",
+            background: "rgba(252, 208, 107, 0.2)",
+            borderRadius: "6px",
+            pointerEvents: "none",
+            zIndex: 9999,
+          }}
+        />
+      )}
+      {dragConfirm && (() => {
+        const videos = dragConfirm.filter((x) => !!x.video).length;
+        const images = dragConfirm.length - videos;
+        const parts = [
+          videos ? `${videos} video${videos > 1 ? "s" : ""}` : "",
+          images ? `${images} image${images > 1 ? "s" : ""}` : "",
+        ].filter(Boolean);
+        return (
+          <Modal
+            title="Selected media"
+            close={() => {
+              setDragConfirm(null);
+              setDragAssets([]);
+            }}
+          >
+            <div className="pad stack" style={{ gap: "16px" }}>
+              <p style={{ margin: 0, fontSize: "14px" }}>
+                <b>{parts.join(" and ")}</b> selected.
+              </p>
+              <div className="bar">
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => {
+                    setDragConfirm(null);
+                    setDragAssets([]);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    const picked = dragConfirm;
+                    setDragConfirm(null);
+                    setDragAssets([]);
+                    onPickMany?.(picked);
+                  }}
+                >
+                  Okay
+                </button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }
