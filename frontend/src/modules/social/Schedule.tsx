@@ -7,6 +7,14 @@ import type { Account, Post } from "../../types";
 import { Modal, Net, useHub, useJob, platforms, status } from "./ui";
 
 export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+export function defaultTimeForDate(date: string): string {
+  const todayStr = iso(new Date());
+  if (date > todayStr) return "18:00";
+  const now = new Date();
+  const sixPm = new Date(date + "T18:00:00");
+  if (now.getTime() < sixPm.getTime()) return "18:00";
+  return now.toTimeString().slice(0, 5);
+}
 export function timestamp(date: string, time: string) {
   const d = new Date(date + "T" + time);
   if (
@@ -111,11 +119,31 @@ export function MovePost({
         <div className="pair">
           <label>
             Date
-            <DatePicker value={date} onChange={change} />
+            <DatePicker
+              value={date}
+              minDate={iso(new Date())}
+              onChange={(nextDate) => {
+                change(nextDate);
+                if (
+                  nextDate === iso(new Date()) &&
+                  time < new Date().toTimeString().slice(0, 5)
+                ) {
+                  set(defaultTimeForDate(nextDate));
+                }
+              }}
+            />
           </label>
           <label>
             Time
-            <TimePicker value={time} onChange={set} />
+            <TimePicker
+              value={time}
+              minTime={
+                date === iso(new Date())
+                  ? new Date().toTimeString().slice(0, 5)
+                  : undefined
+              }
+              onChange={set}
+            />
           </label>
         </div>
         <small>

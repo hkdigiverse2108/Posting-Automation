@@ -32,10 +32,12 @@ export function DatePicker({
   value,
   onChange,
   align = "left",
+  minDate,
 }: {
   value: string;
   onChange: (v: string) => void;
   align?: "left" | "right";
+  minDate?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left?: number; right?: number; width?: number }>({ top: 0 });
@@ -221,11 +223,14 @@ export function DatePicker({
               const iso = `${viewYear}-${pad(viewMonth + 1)}-${pad(day)}`;
               const selected = iso === value;
               const isToday = iso === todayIso;
+              const disabled = Boolean(minDate && iso < minDate);
               return (
                 <button
                   key={iso}
                   type="button"
+                  disabled={disabled}
                   onClick={() => {
+                    if (disabled) return;
                     onChange(iso);
                     setOpen(false);
                   }}
@@ -239,7 +244,8 @@ export function DatePicker({
                     color: selected ? "#1c1917" : "inherit",
                     fontWeight: selected || isToday ? 600 : 400,
                     fontSize: "13px",
-                    cursor: "pointer",
+                    opacity: disabled ? 0.3 : 1,
+                    cursor: disabled ? "not-allowed" : "pointer",
                   }}
                 >
                   {day}
@@ -496,9 +502,11 @@ export function Select({
 export function TimePicker({
   value,
   onChange,
+  minTime,
 }: {
   value: string;
   onChange: (v: string) => void;
+  minTime?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -517,10 +525,24 @@ export function TimePicker({
   const period = h24 >= 12 ? "PM" : "AM";
   const h12 = h24 % 12 || 12;
 
-  const setTime = (nextH12: number, nextMin: number, nextPeriod: "AM" | "PM") => {
+  const minTotal = (() => {
+    if (!minTime || !/^\d{2}:\d{2}$/.test(minTime)) return -1;
+    const [mh, mm] = minTime.split(":").map(Number);
+    return mh * 60 + mm;
+  })();
+
+  const to24 = (nextH12: number, nextPeriod: "AM" | "PM") => {
     let h = nextH12 % 12;
     if (nextPeriod === "PM") h += 12;
-    onChange(`${pad(h)}:${pad(nextMin)}`);
+    return h;
+  };
+
+  const setTime = (nextH12: number, nextMin: number, nextPeriod: "AM" | "PM") => {
+    let total = to24(nextH12, nextPeriod) * 60 + nextMin;
+    if (minTotal >= 0 && total < minTotal) total = minTotal;
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    onChange(`${pad(h)}:${pad(m)}`);
   };
 
   return (
@@ -566,67 +588,83 @@ export function TimePicker({
           }}
         >
           <div style={{ maxHeight: "200px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
-            {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((hr) => (
-              <button
-                key={hr}
-                type="button"
-                onClick={() => setTime(hr, minute, period)}
-                style={{
-                  padding: "6px",
-                  borderRadius: "8px",
-                  border: "none",
-                  background: hr === h12 ? "var(--accent, #f5b841)" : "transparent",
-                  color: hr === h12 ? "#1c1917" : "inherit",
-                  fontWeight: hr === h12 ? 600 : 400,
-                  fontSize: "13px",
-                  cursor: "pointer",
-                }}
-              >
-                {pad(hr)}
-              </button>
-            ))}
+            {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((hr) => {
+              const candH24 = to24(hr, period);
+              const hourDisabled = minTotal >= 0 && candH24 * 60 + 59 < minTotal;
+              return (
+                <button
+                  key={hr}
+                  type="button"
+                  disabled={hourDisabled}
+                  onClick={() => !hourDisabled && setTime(hr, minute, period)}
+                  style={{
+                    padding: "6px",
+                    borderRadius: "8px",
+                    border: "none",
+                    background: hr === h12 ? "var(--accent, #f5b841)" : "transparent",
+                    color: hr === h12 ? "#1c1917" : "inherit",
+                    fontWeight: hr === h12 ? 600 : 400,
+                    fontSize: "13px",
+                    opacity: hourDisabled ? 0.3 : 1,
+                    cursor: hourDisabled ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {pad(hr)}
+                </button>
+              );
+            })}
           </div>
           <div style={{ maxHeight: "200px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
-            {Array.from({ length: 60 }, (_, min) => (
-              <button
-                key={min}
-                type="button"
-                onClick={() => setTime(h12, min, period)}
-                style={{
-                  padding: "6px",
-                  borderRadius: "8px",
-                  border: "none",
-                  background: min === minute ? "var(--accent, #f5b841)" : "transparent",
-                  color: min === minute ? "#1c1917" : "inherit",
-                  fontWeight: min === minute ? 600 : 400,
-                  fontSize: "13px",
-                  cursor: "pointer",
-                }}
-              >
-                {pad(min)}
-              </button>
-            ))}
+            {Array.from({ length: 60 }, (_, min) => {
+              const minDisabled = minTotal >= 0 && h24 * 60 + min < minTotal;
+              return (
+                <button
+                  key={min}
+                  type="button"
+                  disabled={minDisabled}
+                  onClick={() => !minDisabled && setTime(h12, min, period)}
+                  style={{
+                    padding: "6px",
+                    borderRadius: "8px",
+                    border: "none",
+                    background: min === minute ? "var(--accent, #f5b841)" : "transparent",
+                    color: min === minute ? "#1c1917" : "inherit",
+                    fontWeight: min === minute ? 600 : 400,
+                    fontSize: "13px",
+                    opacity: minDisabled ? 0.3 : 1,
+                    cursor: minDisabled ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {pad(min)}
+                </button>
+              );
+            })}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-            {(["AM", "PM"] as const).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setTime(h12, minute, p)}
-                style={{
-                  padding: "8px 6px",
-                  borderRadius: "8px",
-                  border: "none",
-                  background: p === period ? "var(--accent, #f5b841)" : "var(--soft, #f8f6f2)",
-                  color: p === period ? "#1c1917" : "inherit",
-                  fontWeight: p === period ? 600 : 500,
-                  fontSize: "13px",
-                  cursor: "pointer",
-                }}
-              >
-                {p}
-              </button>
-            ))}
+            {(["AM", "PM"] as const).map((p) => {
+              const periodDisabled = p === "AM" && minTotal >= 12 * 60;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  disabled={periodDisabled}
+                  onClick={() => !periodDisabled && setTime(h12, minute, p)}
+                  style={{
+                    padding: "8px 6px",
+                    borderRadius: "8px",
+                    border: "none",
+                    background: p === period ? "var(--accent, #f5b841)" : "var(--soft, #f8f6f2)",
+                    color: p === period ? "#1c1917" : "inherit",
+                    fontWeight: p === period ? 600 : 500,
+                    fontSize: "13px",
+                    opacity: periodDisabled ? 0.3 : 1,
+                    cursor: periodDisabled ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {p}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

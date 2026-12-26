@@ -18,7 +18,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import type { Post, Scope, Workspace } from "../types";
-import { MovePost, QuickTimes, zone } from "../modules/social/Schedule";
+import { MovePost, QuickTimes, timestamp, zone } from "../modules/social/Schedule";
 import { iso } from "../common/date";
 import { api } from "../services/api";
 import Composer, { Entry } from "../modules/social/Composer";
@@ -192,6 +192,62 @@ export default function CalendarPage({
   const dragging = useRef<Post | null>(null);
   const [relocate, setMove] = useState<{ post: Post; day: string }>();
   const [over, highlight] = useState("");
+  const gridRef = useRef<HTMLDivElement>(null);
+  const todayKey = today();
+  const isPastDay = (key: string) => key < todayKey;
+  const isPastHour = (key: string, hour: number) =>
+    key < todayKey || (key === todayKey && hour < new Date().getHours());
+  const slotTimeFor = (key: string, hour: number) => {
+    const hh = String(hour).padStart(2, "0");
+    if (key === todayKey && hour === new Date().getHours()) {
+      return new Date().toTimeString().slice(0, 5);
+    }
+    return `${hh}:00`;
+  };
+  const formatHour = (h: number) => {
+    const period = h >= 12 ? "PM" : "AM";
+    const hr = h % 12 || 12;
+    return `${hr}:00 ${period}`;
+  };
+  const moveToSlot = async (post: Post, day: string, hour?: number) => {
+    if (!editable(post)) {
+      notify("Published posts cannot be moved");
+      return;
+    }
+    if (isPastDay(day) || (hour !== undefined && isPastHour(day, hour))) {
+      notify("Cannot move post to a past date or time");
+      return;
+    }
+    if (hour === undefined) {
+      setMove({ post, day });
+      return;
+    }
+    try {
+      let due = timestamp(day, slotTimeFor(day, hour));
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (due <= nowSec) {
+        if (day === todayKey && hour === new Date().getHours()) {
+          due = nowSec + 60;
+        } else {
+          notify("Choose a future date and time");
+          return;
+        }
+      }
+      await api("/posts/" + post.id + "/move", "PUT", {
+        due,
+        revision: post.revision,
+      });
+      notify(
+        `Rescheduled to ${readable(asDate(day))} at ${new Date(
+          due * 1000,
+        ).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`,
+      );
+      reload((v) => v + 1);
+    } catch (err) {
+      notify((err as Error).message || "Could not reschedule post");
+      setMove({ post, day });
+    }
+  };
   const search = useDelay(input),
     ref = useRef<HTMLInputElement>(null);
   const size = 50,
@@ -234,7 +290,7 @@ export default function CalendarPage({
   if (search.trim()) params.set("search", search.trim());
   if (start > 0) params.set("start", String(start));
   if (end < 32503680000) params.set("end", String(end));
-  const paged = view === "Day" || view === "List";
+  const paged = view === "List";
   const key = params.toString();
   useEffect(() => {
     move(0);
@@ -299,6 +355,12 @@ export default function CalendarPage({
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
   }, []);
+  useEffect(() => {
+    if ((view === "Week" || view === "Day") && gridRef.current) {
+      const targetHour = Math.max(0, new Date().getHours() - 2);
+      gridRef.current.scrollTop = targetHour * 64;
+    }
+  }, [view]);
   const byDay = useMemo(() => {
     const map: Record<string, Post[]> = {};
     for (const p of posts) (map[dayKey(p)] ??= []).push(p);
@@ -365,6 +427,230 @@ export default function CalendarPage({
         );
       }),
     });
+  const renderPostCard = (p: Post, showCaption = false) => {
+    const Icon = kindIcons[p.kind];
+    const ch = w.accounts.find((a) => a.id === p.deliveries[0]?.account);
+    const folder = ch ? w.companies.find((c) => c.id === ch.company)?.name : "";
+    const st = statusOf(p);
+    return (
+      <div
+        key={p.id}
+        style={{ position: "relative" }}
+        onMouseEnter={() => setHoveredPost(p.id)}
+        onMouseLeave={() => setHoveredPost(null)}
+      >
+        {hoveredPost === p.id && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "absolute",
+              top: "-12px",
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 20,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "6px",
+              padding: "3px 10px",
+              borderRadius: "999px",
+              background: "#fffdf9",
+              boxShadow: "0 4px 12px rgba(28, 25, 23, 0.14)",
+              border: "1px solid rgba(28, 25, 23, 0.12)",
+              color: "var(--ink, #1c1917)",
+            }}
+          >
+            <button
+              type="button"
+              title="Open Post"
+              onClick={async () => {
+                const d = p.deliveries.find((x) => x.remote);
+                if (!d?.remote) {
+                  notify("Post is not published yet");
+                  return;
+                }
+                const acc = w.accounts.find((a) => a.id === d.account);
+                const direct = getRemoteUrl(acc?.network, d.remote, p.kind);
+                if (direct) {
+                  window.open(direct, "_blank", "noopener,noreferrer");
+                  return;
+                }
+                const tab = window.open("", "_blank", "noopener,noreferrer");
+                try {
+                  const { resolved } = await api<{ resolved: Record<string, string> }>(
+                    `/posts/${p.id}/resolve-urls`,
+                    "POST",
+                  );
+                  const url = resolved?.[d.id];
+                  if (url) {
+                    set((list) =>
+                      list.map((item) =>
+                        item.id === p.id
+                          ? {
+                              ...item,
+                              deliveries: item.deliveries.map((x) =>
+                                resolved[x.id] ? { ...x, remote: resolved[x.id] } : x,
+                              ),
+                            }
+                          : item,
+                      ),
+                    );
+                    if (tab) {
+                      tab.location.href = url;
+                    } else {
+                      window.open(url, "_blank", "noopener,noreferrer");
+                    }
+                    return;
+                  }
+                } catch {
+                  // handled below
+                }
+                if (tab) tab.close();
+                notify("Live post URL could not be resolved yet");
+              }}
+              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
+            >
+              <Globe2 size={13} />
+            </button>
+            <button
+              type="button"
+              title="Post Statistics"
+              onClick={() => setStatsPost(p)}
+              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
+            >
+              <BarChart2 size={13} />
+            </button>
+            <button
+              type="button"
+              title="Preview"
+              onClick={() => show(p)}
+              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
+            >
+              <Eye size={13} />
+            </button>
+            <button
+              type="button"
+              title="Duplicate"
+              onClick={() =>
+                compose({
+                  date: isPastDay(iso(new Date(p.due * 1000))) ? todayKey : iso(new Date(p.due * 1000)),
+                  time: new Date(p.due * 1000).toTimeString().slice(0, 5),
+                  post: p,
+                  copy: true,
+                })
+              }
+              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
+            >
+              <Copy size={13} />
+            </button>
+            {edit && (
+              <button
+                type="button"
+                title="Delete"
+                onClick={() => setDeletePost(p)}
+                style={{ background: "none", border: "none", color: "#f87171", cursor: "pointer", padding: "2px", display: "flex" }}
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
+        )}
+        <button
+          draggable={edit && editable(p)}
+          onDragStart={(e) => {
+            if (!edit || !editable(p)) {
+              e.preventDefault();
+              return;
+            }
+            dragging.current = p;
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("application/x-planner-post", String(p.id));
+          }}
+          onDragEnd={() => {
+            dragging.current = null;
+            highlight("");
+          }}
+          className={"postchip " + st}
+          onClick={() => show(p)}
+          title={
+            p.title +
+            " · " +
+            kinds[p.kind] +
+            " · " +
+            clock(p) +
+            " · " +
+            states[st] +
+            (!editable(p) ? " (Locked)" : "")
+          }
+        >
+          <span className={"status-dot " + st} title={states[st]}>
+            {st === "published" || st === "simulated" || st === "submitted"
+              ? "✓"
+              : st === "failed"
+              ? "!"
+              : st === "scheduled"
+              ? "◷"
+              : st === "review" || st === "publishing"
+              ? "⋯"
+              : ""}
+          </span>
+          <div className="inline">
+            <Icon />
+            <span>{clock(p)}</span>
+            {folder ? (
+              <span
+                className="truncate"
+                style={{
+                  fontSize: "10.5px",
+                  fontWeight: 700,
+                  padding: "1px 6px",
+                  borderRadius: "999px",
+                  background: "rgba(28, 25, 23, 0.08)",
+                  color: "var(--ink, #1c1917)",
+                  maxWidth: "90px",
+                }}
+              >
+                {folder}
+              </span>
+            ) : null}
+            <Badges p={p} w={w} />
+          </div>
+          <div className="inline">
+            {p.media && (
+              <img
+                draggable={false}
+                loading="lazy"
+                src={mediaUrl(p.media, true)}
+                alt=""
+              />
+            )}
+            <b className="truncate">{p.title}</b>
+          </div>
+          {showCaption && p.caption && (
+            <small
+              className="truncate"
+              style={{ opacity: 0.72, fontSize: "11.5px", display: "block" }}
+            >
+              {p.caption}
+            </small>
+          )}
+          {ch && (
+            <small
+              className="truncate"
+              style={{
+                color: "var(--ink, #1c1917)",
+                opacity: 0.85,
+                fontSize: "11.5px",
+                fontWeight: 600,
+              }}
+            >
+              {ch.name}
+            </small>
+          )}
+        </button>
+      </div>
+    );
+  };
   return (
     <>
       <div className="bar heading">
@@ -512,9 +798,9 @@ export default function CalendarPage({
           </div>
         </div>
         {error && <p className="err pad">{error}</p>}
-        {!paged ? (
+        {view === "Month" ? (
           <div
-            className={"month " + (view === "Week" ? "week" : "")}
+            className="month"
             style={{ "--weeks": days.length / 7 } as React.CSSProperties}
           >
             {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
@@ -525,7 +811,8 @@ export default function CalendarPage({
             {days.map((d) => {
               const key = iso(d),
                 list = byDay[key] || [],
-                max = view === "Week" ? list.length : 2;
+                max = 2,
+                past = isPastDay(key);
               const drill = () => {
                 go(key);
                 switchView("Day");
@@ -535,24 +822,21 @@ export default function CalendarPage({
                   key={key}
                   className={
                     "cell " +
-                    (view === "Month" && d.getMonth() !== current.getMonth()
-                      ? "outside "
-                      : "") +
-                    (key === today() ? "now " : "") +
+                    (d.getMonth() !== current.getMonth() ? "outside " : "") +
+                    (past ? "past " : "") +
+                    (key === todayKey ? "now " : "") +
                     (key === focus ? "focus " : "") +
                     (over === key ? "drop-target" : "")
                   }
                   onDragOver={(e) => {
-                    if (dragging.current) {
+                    if (dragging.current && !past && editable(dragging.current)) {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = "move";
                       highlight(key);
                     }
                   }}
                   onDragLeave={(e) => {
-                    if (
-                      !e.currentTarget.contains(e.relatedTarget as Node | null)
-                    )
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null))
                       highlight("");
                   }}
                   onDrop={(e) => {
@@ -561,11 +845,11 @@ export default function CalendarPage({
                     e.preventDefault();
                     dragging.current = null;
                     highlight("");
-                    setMove({ post, day: key });
+                    void moveToSlot(post, key);
                   }}
                   onClick={(e) => {
                     if (e.target === e.currentTarget) {
-                      if (edit && window.innerWidth > 760)
+                      if (edit && !past && window.innerWidth > 760)
                         compose({ date: key });
                       else drill();
                     }
@@ -579,7 +863,7 @@ export default function CalendarPage({
                     >
                       {d.getDate()}
                     </button>
-                    {edit && (
+                    {edit && !past && (
                       <button
                         className="icon add-day"
                         aria-label={"Create on " + key}
@@ -589,235 +873,8 @@ export default function CalendarPage({
                       </button>
                     )}
                   </div>
-                  {(expandedDays[key] ? list : list.slice(0, max)).map((p) => {
-                    const Icon = kindIcons[p.kind];
-                    const ch = w.accounts.find((a) => a.id === p.deliveries[0]?.account);
-                    return (
-                      <div
-                        key={p.id}
-                        style={{ position: "relative" }}
-                        onMouseEnter={() => setHoveredPost(p.id)}
-                        onMouseLeave={() => setHoveredPost(null)}
-                      >
-                        {hoveredPost === p.id && (
-                          <div
-                            onClick={(e) => e.stopPropagation()}
-                            style={{
-                              position: "absolute",
-                              top: "-12px",
-                              left: "50%",
-                              transform: "translateX(-50%)",
-                              zIndex: 20,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              gap: "6px",
-                              padding: "3px 10px",
-                              borderRadius: "999px",
-                              background: "#fffdf9",
-                              boxShadow: "0 4px 12px rgba(28, 25, 23, 0.14)",
-                              border: "1px solid rgba(28, 25, 23, 0.12)",
-                              color: "var(--ink, #1c1917)",
-                            }}
-                          >
-                            <button
-                              type="button"
-                              title="Open Post"
-                              onClick={async () => {
-                                const d = p.deliveries.find((x) => x.remote);
-                                if (!d?.remote) {
-                                  notify("Post is not published yet");
-                                  return;
-                                }
-                                const acc = w.accounts.find((a) => a.id === d.account);
-                                const direct = getRemoteUrl(acc?.network, d.remote, p.kind);
-                                if (direct) {
-                                  window.open(direct, "_blank", "noopener,noreferrer");
-                                  return;
-                                }
-                                const tab = window.open("", "_blank", "noopener,noreferrer");
-                                try {
-                                  const { resolved } = await api<{ resolved: Record<string, string> }>(
-                                    `/posts/${p.id}/resolve-urls`,
-                                    "POST",
-                                  );
-                                  const url = resolved?.[d.id];
-                                  if (url) {
-                                    set((list) =>
-                                      list.map((item) =>
-                                        item.id === p.id
-                                          ? {
-                                              ...item,
-                                              deliveries: item.deliveries.map((x) =>
-                                                resolved[x.id] ? { ...x, remote: resolved[x.id] } : x,
-                                              ),
-                                            }
-                                          : item,
-                                      ),
-                                    );
-                                    if (tab) {
-                                      tab.location.href = url;
-                                    } else {
-                                      window.open(url, "_blank", "noopener,noreferrer");
-                                    }
-                                    return;
-                                  }
-                                } catch {
-                                  // handled below
-                                }
-                                if (tab) tab.close();
-                                notify("Live post URL could not be resolved yet");
-                              }}
-                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
-                            >
-                              <Globe2 size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              title="Post Statistics"
-                              onClick={() => setStatsPost(p)}
-                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
-                            >
-                              <BarChart2 size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              title="Preview"
-                              onClick={() => show(p)}
-                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
-                            >
-                              <Eye size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              title="Duplicate"
-                              onClick={() =>
-                                compose({
-                                  date: iso(new Date(p.due * 1000)),
-                                  time: new Date(p.due * 1000).toTimeString().slice(0, 5),
-                                  post: p,
-                                  copy: true,
-                                })
-                              }
-                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex" }}
-                            >
-                              <Copy size={13} />
-                            </button>
-                            {edit && (
-                              <button
-                                type="button"
-                                title="Delete"
-                                onClick={() => setDeletePost(p)}
-                                style={{ background: "none", border: "none", color: "#f87171", cursor: "pointer", padding: "2px", display: "flex" }}
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      <button
-                        draggable={edit && editable(p)}
-                        onDragStart={(e) => {
-                          if (!edit || !editable(p)) {
-                            e.preventDefault();
-                            return;
-                          }
-                          dragging.current = p;
-                          e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData(
-                            "application/x-planner-post",
-                            String(p.id),
-                          );
-                        }}
-                        onDragEnd={() => {
-                          dragging.current = null;
-                          highlight("");
-                        }}
-                        className={"postchip " + statusOf(p)}
-                        onClick={() => show(p)}
-                        title={
-                          p.title +
-                          " · " +
-                          kinds[p.kind] +
-                          " · " +
-                          clock(p) +
-                          " · " +
-                          states[statusOf(p)]
-                        }
-                      >
-                        <span
-                          className={"status-dot " + statusOf(p)}
-                          title={states[statusOf(p)]}
-                        >
-                          {statusOf(p) === "published" ||
-                          statusOf(p) === "simulated" ||
-                          statusOf(p) === "submitted"
-                            ? "✓"
-                            : statusOf(p) === "failed"
-                            ? "!"
-                            : statusOf(p) === "scheduled"
-                            ? "◷"
-                            : statusOf(p) === "review" || statusOf(p) === "publishing"
-                            ? "⋯"
-                            : ""}
-                        </span>
-                        <div className="inline">
-                          <Icon />
-                          <span>{clock(p)}</span>
-                          {ch && (() => {
-                            const folder = w.companies.find((c) => c.id === ch.company)?.name;
-                            return folder ? (
-                              <span
-                                className="truncate"
-                                style={{
-                                  fontSize: "10.5px",
-                                  fontWeight: 700,
-                                  padding: "1px 6px",
-                                  borderRadius: "999px",
-                                  background: "rgba(28, 25, 23, 0.08)",
-                                  color: "var(--ink, #1c1917)",
-                                  maxWidth: "90px",
-                                }}
-                              >
-                                {folder}
-                              </span>
-                            ) : null;
-                          })()}
-                          <Badges p={p} w={w} />
-                        </div>
-                        <div className="inline">
-                          {p.media && (
-                            <img
-                              draggable={false}
-                              loading="lazy"
-                              src={mediaUrl(p.media, true)}
-                              alt=""
-                            />
-                          )}
-                          <b className="truncate">{p.title}</b>
-                        </div>
-                        {ch && (
-                          <small
-                            className="truncate"
-                            style={{
-                              color: "var(--ink, #1c1917)",
-                              opacity: 0.85,
-                              fontSize: "11.5px",
-                              fontWeight: 600,
-                            }}
-                          >
-                            {ch.name}
-                          </small>
-                        )}
-                      </button>
-                      </div>
-                    );
-                  })}
-                  {edit && view === "Week" && (
-                    <QuickTimes
-                      day={key}
-                      onSelect={(time) => compose({ date: key, time })}
-                    />
+                  {(expandedDays[key] ? list : list.slice(0, max)).map((p) =>
+                    renderPostCard(p),
                   )}
                   {list.length > max && (
                     <button
@@ -840,10 +897,131 @@ export default function CalendarPage({
               );
             })}
           </div>
-        ) : (
-          <div className="feed">
-            {edit && view === "Day" && (
-              <div className="bar dayactions">
+        ) : view === "Week" ? (
+          <div className="weekgrid" ref={gridRef}>
+            <div className="week-inner">
+              <div className="week-head corner">Time</div>
+              {days.map((d) => {
+                const key = iso(d);
+                const countDay = (byDay[key] || []).length;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={"week-head " + (key === todayKey ? "now" : "")}
+                    onClick={() => {
+                      go(key);
+                      switchView("Day");
+                    }}
+                  >
+                    <span>
+                      {d.toLocaleDateString("en-US", { weekday: "short" })}{" "}
+                      {d.getDate()}
+                    </span>
+                    {countDay > 0 && (
+                      <small style={{ opacity: 0.75 }}>{countDay}</small>
+                    )}
+                  </button>
+                );
+              })}
+              {Array.from({ length: 24 }, (_, hour) => {
+                const nowDate = new Date();
+                const isCurrentHour =
+                  days.some((d) => iso(d) === todayKey) &&
+                  nowDate.getHours() === hour;
+                return (
+                  <div key={hour} style={{ display: "contents" }}>
+                    <div className="week-time" style={{ position: "relative" }}>
+                      {formatHour(hour)}
+                      {isCurrentHour && (
+                        <span className="now-pill">
+                          {nowDate.toLocaleTimeString("en-US", {
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    {days.map((d) => {
+                      const key = iso(d);
+                      const slotKey = `${key}-${hour}`;
+                      const pastSlot = isPastHour(key, hour);
+                      const slotPosts = (byDay[key] || []).filter(
+                        (p) => new Date(p.due * 1000).getHours() === hour,
+                      );
+                      return (
+                        <div
+                          key={slotKey}
+                          className={
+                            "week-slot " +
+                            (pastSlot ? "past-slot " : "") +
+                            (over === slotKey ? "drop-target" : "")
+                          }
+                          onDragOver={(e) => {
+                            if (
+                              dragging.current &&
+                              !pastSlot &&
+                              editable(dragging.current)
+                            ) {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = "move";
+                              highlight(slotKey);
+                            }
+                          }}
+                          onDragLeave={(e) => {
+                            if (
+                              !e.currentTarget.contains(
+                                e.relatedTarget as Node | null,
+                              )
+                            )
+                              highlight("");
+                          }}
+                          onDrop={(e) => {
+                            const post = dragging.current;
+                            if (!post) return;
+                            e.preventDefault();
+                            dragging.current = null;
+                            highlight("");
+                            void moveToSlot(post, key, hour);
+                          }}
+                        >
+                          {isCurrentHour && key === todayKey && (
+                            <div
+                              className="now-line"
+                              style={{
+                                top: `${(nowDate.getMinutes() / 60) * 100}%`,
+                              }}
+                            />
+                          )}
+                          {edit && !pastSlot && (
+                            <button
+                              type="button"
+                              className="slot-add"
+                              title={`Create on ${key} at ${slotTimeFor(key, hour)}`}
+                              aria-label={`Create on ${key} at ${slotTimeFor(key, hour)}`}
+                              onClick={() =>
+                                compose({
+                                  date: key,
+                                  time: slotTimeFor(key, hour),
+                                })
+                              }
+                            >
+                              <Plus size={13} />
+                            </button>
+                          )}
+                          {slotPosts.map((p) => renderPostCard(p))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : view === "Day" ? (
+          <div>
+            {edit && !isPastDay(focus) && (
+              <div className="bar dayactions" style={{ padding: "12px 16px" }}>
                 <button
                   className="outline"
                   onClick={() => compose({ date: focus })}
@@ -857,6 +1035,99 @@ export default function CalendarPage({
                 />
               </div>
             )}
+            <div className="daygrid" ref={gridRef}>
+              {Array.from({ length: 24 }, (_, hour) => {
+                const slotKey = `${focus}-${hour}`;
+                const pastSlot = isPastHour(focus, hour);
+                const nowDate = new Date();
+                const isCurrentHour =
+                  focus === todayKey && nowDate.getHours() === hour;
+                const slotPosts = (byDay[focus] || []).filter(
+                  (p) => new Date(p.due * 1000).getHours() === hour,
+                );
+                return (
+                  <div
+                    key={hour}
+                    className={
+                      "day-slot " +
+                      (pastSlot ? "past-slot " : "") +
+                      (over === slotKey ? "drop-target" : "")
+                    }
+                    onDragOver={(e) => {
+                      if (
+                        dragging.current &&
+                        !pastSlot &&
+                        editable(dragging.current)
+                      ) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        highlight(slotKey);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (
+                        !e.currentTarget.contains(
+                          e.relatedTarget as Node | null,
+                        )
+                      )
+                        highlight("");
+                    }}
+                    onDrop={(e) => {
+                      const post = dragging.current;
+                      if (!post) return;
+                      e.preventDefault();
+                      dragging.current = null;
+                      highlight("");
+                      void moveToSlot(post, focus, hour);
+                    }}
+                  >
+                    <div className="day-time">
+                      {formatHour(hour)}
+                      {isCurrentHour && (
+                        <div style={{ marginTop: "4px" }}>
+                          <span className="now-pill" style={{ position: "static" }}>
+                            {nowDate.toLocaleTimeString("en-US", {
+                              hour: "numeric",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="day-items">
+                      {isCurrentHour && (
+                        <div
+                          className="now-line"
+                          style={{
+                            top: `${(nowDate.getMinutes() / 60) * 100}%`,
+                          }}
+                        />
+                      )}
+                      {slotPosts.map((p) => renderPostCard(p, true))}
+                      {edit && !pastSlot && (
+                        <button
+                          type="button"
+                          className="slot-add"
+                          title={`Create on ${focus} at ${slotTimeFor(focus, hour)}`}
+                          aria-label={`Create on ${focus} at ${slotTimeFor(focus, hour)}`}
+                          onClick={() =>
+                            compose({
+                              date: focus,
+                              time: slotTimeFor(focus, hour),
+                            })
+                          }
+                        >
+                          <Plus size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="feed">
             {posts.map((p) => {
               const I = kindIcons[p.kind];
               return (

@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import { api } from "../services/api";
 import { iso } from "../common/date";
-import { DatePicker, Select } from "../modules/social/DateTimePicker";
+import { DatePicker, Select, TimePicker } from "../modules/social/DateTimePicker";
+import { defaultTimeForDate } from "../modules/social/Schedule";
 import { Net, usable, useDelay, useHub } from "../modules/social/ui";
 
 interface HrmsProject {
@@ -112,9 +113,10 @@ export default function HrmsSync() {
     const matched = w.companies.find(
       (c) => c.name.trim().toLowerCase() === item.project_name.trim().toLowerCase(),
     );
+    const targetDate = item.schedule_date || dateFilter || todayStr;
     setCompanyId(matched?.id ?? 0);
     setAccountIds([]);
-    setScheduleTime("18:00");
+    setScheduleTime(defaultTimeForDate(targetDate));
     setAction("schedule");
     setImportErr("");
     setSelectedItem(item);
@@ -536,10 +538,14 @@ export default function HrmsSync() {
               <div className="row" style={{ gap: "10px" }}>
                 <label style={{ flex: 1 }}>
                   Time
-                  <input
-                    type="time"
+                  <TimePicker
                     value={scheduleTime}
-                    onChange={(e) => setScheduleTime(e.target.value)}
+                    minTime={
+                      (selectedItem.schedule_date || dateFilter || todayStr) === todayStr
+                        ? new Date().toTimeString().slice(0, 5)
+                        : undefined
+                    }
+                    onChange={setScheduleTime}
                   />
                 </label>
                 <label style={{ flex: 1 }}>

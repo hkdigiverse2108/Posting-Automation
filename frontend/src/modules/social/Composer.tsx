@@ -29,7 +29,7 @@ import {
   editable,
   platforms,
 } from "./ui";
-import { Customise, QuickTimes, zone, timestamp, type Settings } from "./Schedule";
+import { Customise, QuickTimes, zone, timestamp, defaultTimeForDate, type Settings } from "./Schedule";
 import { DatePicker, TimePicker, Select } from "./DateTimePicker";
 import { kindOf, nameOf } from "./fileTools";
 import Library from "./Library";
@@ -87,7 +87,7 @@ export default function Composer({
       entry.time ||
       (p
         ? new Date(p.due * 1000).toTimeString().slice(0, 5)
-        : "18:00"),
+        : defaultTimeForDate(entry.date)),
     );
   const [kind, setKind] = useState<Kind>(
     p?.kind ||
@@ -752,11 +752,31 @@ export default function Composer({
             <div className="split" style={{ gap: "12px" }}>
               <label>
                 Date
-                <DatePicker value={date} onChange={setDate} />
+                <DatePicker
+                  value={date}
+                  minDate={iso(new Date())}
+                  onChange={(nextDate) => {
+                    setDate(nextDate);
+                    if (
+                      nextDate === iso(new Date()) &&
+                      time < new Date().toTimeString().slice(0, 5)
+                    ) {
+                      setTime(defaultTimeForDate(nextDate));
+                    }
+                  }}
+                />
               </label>
               <label>
                 Time
-                <TimePicker value={time} onChange={setTime} />
+                <TimePicker
+                  value={time}
+                  minTime={
+                    date === iso(new Date())
+                      ? new Date().toTimeString().slice(0, 5)
+                      : undefined
+                  }
+                  onChange={setTime}
+                />
               </label>
             </div>
             <QuickTimes day={date} onSelect={setTime} />
