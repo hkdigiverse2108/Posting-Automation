@@ -172,94 +172,6 @@ export default function SubAdmins() {
 
   return (
     <div className="stack" style={{ gap: "18px" }}>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
-          gap: "16px",
-        }}
-      >
-        <form className="card stack" onSubmit={saveProfile} style={{ gap: "12px" }}>
-          <div className="head" style={{ marginBottom: 0 }}>
-            <h2>My Profile</h2>
-          </div>
-          <label>
-            Full name
-            <input
-              value={profileName}
-              onChange={(e) => setProfileName(e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Role / designation
-            <input
-              value={profileTitle}
-              onChange={(e) => setProfileTitle(e.target.value)}
-              placeholder="e.g. Owner, Social Lead"
-            />
-          </label>
-          <label>
-            Email
-            <input value={user?.email || ""} disabled style={{ opacity: 0.7 }} />
-          </label>
-          {profileMsg.err && <p className="err" role="alert">{profileMsg.err}</p>}
-          {profileMsg.ok && (
-            <p style={{ color: "#15803d", fontSize: "13px", fontWeight: 600 }}>
-              {profileMsg.ok}
-            </p>
-          )}
-          <div>
-            <button className="dark" disabled={profileBusy} aria-busy={profileBusy}>
-              {profileBusy ? "Saving…" : "Update profile"}
-            </button>
-          </div>
-        </form>
-
-        <form className="card stack" onSubmit={submitPassword} style={{ gap: "12px" }}>
-          <div className="head" style={{ marginBottom: 0 }}>
-            <h2>Change Password</h2>
-          </div>
-          <label>
-            Old password
-            <PasswordInput
-              value={oldPassword}
-              onChange={setOldPassword}
-              required
-              autoComplete="current-password"
-            />
-          </label>
-          <label>
-            New password
-            <PasswordInput
-              value={newPassword}
-              onChange={setNewPassword}
-              required
-              autoComplete="new-password"
-            />
-          </label>
-          <label>
-            Confirm password
-            <PasswordInput
-              value={confirmPassword}
-              onChange={setConfirmPassword}
-              required
-              autoComplete="new-password"
-            />
-          </label>
-          {pwMsg.err && <p className="err" role="alert">{pwMsg.err}</p>}
-          {pwMsg.ok && (
-            <p style={{ color: "#15803d", fontSize: "13px", fontWeight: 600 }}>
-              {pwMsg.ok}
-            </p>
-          )}
-          <div>
-            <button className="dark" disabled={pwBusy} aria-busy={pwBusy}>
-              {pwBusy ? "Updating…" : "Change password"}
-            </button>
-          </div>
-        </form>
-      </div>
 
       <div className="card">
         <div className="head" style={{ gap: "12px", flexWrap: "wrap" }}>
@@ -269,7 +181,7 @@ export default function SubAdmins() {
               <Search size={15} />
               <input
                 aria-label="Search team members"
-                placeholder="Search name, email, role…"
+                placeholder="Search name, email, role..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -331,7 +243,7 @@ export default function SubAdmins() {
                       .catch((x) => setErr(x.message))
                   }
                 >
-                  {isActive ? "● Active" : "○ Inactive"}
+                  {isActive ? "â— Active" : "â—‹ Inactive"}
                 </button>
                 <button
                   type="button"
@@ -373,7 +285,7 @@ export default function SubAdmins() {
                 <Select
                   value={role}
                   onChange={setRole}
-                  searchPlaceholder="Search role…"
+                  searchPlaceholder="Search roleâ€¦"
                   options={[
                     { value: "sub", label: "Sub-admin" },
                     { value: "admin", label: "Administrator" },
@@ -404,7 +316,7 @@ export default function SubAdmins() {
                   Cancel
                 </button>
                 <button className="dark" disabled={busy} aria-busy={busy}>
-                  {busy ? "Creating…" : "Create member"}
+                  {busy ? "Creatingâ€¦" : "Create member"}
                 </button>
               </div>
             </form>

@@ -8,8 +8,10 @@ from app.db.database import q
 
 
 def public(u):
-    return {k: u[k] for k in ("id", "name", "email", "title", "role")} | {
-        "modules": json.loads(u["modules"])
+    d = dict(u)
+    return {k: d[k] for k in ("id", "name", "email", "title", "role")} | {
+        "modules": json.loads(d["modules"]),
+        "avatar": d.get("avatar", "") or "",
     }
 
 

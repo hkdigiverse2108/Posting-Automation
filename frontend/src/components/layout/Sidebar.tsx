@@ -47,7 +47,7 @@ const icons = {
   team: UsersRound,
   logs: ListChecks,
 };
-export type Page = keyof typeof pages;
+export type Page = keyof typeof pages | "profile";
 export default function Sidebar({
   page,
   change,
@@ -134,6 +134,15 @@ export default function Sidebar({
     }
   }
   const { user, logout } = useAuth();
+  const [profileModal, setProfileModal] = useState(false),
+    [profileTab, setProfileTab] = useState<"profile" | "password">("profile"),
+    [profName, setProfName] = useState(user?.name || ""),
+    [profTitle, setProfTitle] = useState(user?.title || ""),
+    [profBusy, setProfBusy] = useState(false),
+    [oldPw, setOldPw] = useState(""),
+    [newPw, setNewPw] = useState(""),
+    [confPw, setConfPw] = useState(""),
+    [pwBusy, setPwBusy] = useState(false);
   const [collapsed, toggle] = useState<number[]>([]),
     [search, set] = useState("");
   const filter = (company = 0, account = 0) => {
@@ -151,7 +160,7 @@ export default function Sidebar({
       </div>
       <nav>
         {allowed.map((k) => {
-          const Icon = icons[k];
+          const Icon = icons[k as keyof typeof icons];
           return (
             <button
               className={"nav " + (k === page ? "on" : "")}
@@ -159,7 +168,7 @@ export default function Sidebar({
               onClick={() => change(k)}
             >
               <Icon />
-              {pages[k]}
+              {pages[k as keyof typeof pages]}
             </button>
           );
         })}
@@ -547,10 +556,46 @@ export default function Sidebar({
         </>
       )}
       <div className="identity inline">
-        <span className="avatar">{user?.name[0]}</span>
-        <div className="grow truncate">
-          <b>{user?.name}</b>
-          <small>{owner ? "Administrator" : "Sub-admin"}</small>
+        <div
+          className="grow truncate"
+          role={owner || user?.modules.includes("profile") ? "button" : undefined}
+          tabIndex={owner || user?.modules.includes("profile") ? 0 : undefined}
+          title={owner || user?.modules.includes("profile") ? "My Profile & Password" : undefined}
+          style={{
+            cursor: owner || user?.modules.includes("profile") ? "pointer" : "default",
+            display: "flex",
+            alignItems: "center",
+            gap: "10px",
+          }}
+          onClick={() => {
+            if (!owner && !user?.modules.includes("profile")) return;
+            change("profile");
+            close();
+          }}
+          onKeyDown={(e) => {
+            if (!owner && !user?.modules.includes("profile")) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              change("profile");
+              close();
+            }
+          }}
+        >
+          <span className="avatar" style={{ overflow: "hidden" }}>
+            {(user as { avatar?: string } | null)?.avatar ? (
+              <img
+                src={(user as { avatar?: string }).avatar}
+                alt=""
+                style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              />
+            ) : (
+              user?.name[0]
+            )}
+          </span>
+          <div className="grow truncate">
+            <b>{user?.name}</b>
+            <small>{owner ? "Administrator" : "Sub-admin"}</small>
+          </div>
         </div>
         <button
           className="icon"
@@ -572,9 +617,199 @@ export default function Sidebar({
           <LogOut />
         </button>
       </div>
-      {(folderModal || renameFolderModal || moveModal || renameModal || groupModal || deleteModal) &&
+      {(profileModal || folderModal || renameFolderModal || moveModal || renameModal || groupModal || deleteModal) &&
         createPortal(
           <>
+            {profileModal && (
+              <div className="overlay" onClick={() => setProfileModal(false)}>
+                <div
+                  className="modal stack"
+                  style={{ gap: "14px", maxWidth: "420px", width: "100%" }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="bar">
+                    <h2 style={{ margin: 0 }}>Account Settings</h2>
+                    <button
+                      type="button"
+                      className="icon"
+                      onClick={() => setProfileModal(false)}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                  <div
+                    className="row"
+                    style={{
+                      gap: "4px",
+                      padding: "3px",
+                      borderRadius: "10px",
+                      background: "var(--soft, #f3efe6)",
+                      border: "1px solid var(--line, #e7e2d8)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className={profileTab === "profile" ? "" : "link"}
+                      style={{
+                        flex: 1,
+                        padding: "6px 12px",
+                        fontSize: "13px",
+                        borderRadius: "7px",
+                        background:
+                          profileTab === "profile" ? "var(--card, #fff)" : "transparent",
+                        color: "var(--ink, #1c1917)",
+                        fontWeight: profileTab === "profile" ? 600 : 500,
+                      }}
+                      onClick={() => setProfileTab("profile")}
+                    >
+                      My Profile
+                    </button>
+                    <button
+                      type="button"
+                      className={profileTab === "password" ? "" : "link"}
+                      style={{
+                        flex: 1,
+                        padding: "6px 12px",
+                        fontSize: "13px",
+                        borderRadius: "7px",
+                        background:
+                          profileTab === "password" ? "var(--card, #fff)" : "transparent",
+                        color: "var(--ink, #1c1917)",
+                        fontWeight: profileTab === "password" ? 600 : 500,
+                      }}
+                      onClick={() => setProfileTab("password")}
+                    >
+                      Change Password
+                    </button>
+                  </div>
+                  {profileTab === "profile" ? (
+                    <form
+                      className="stack"
+                      style={{ gap: "12px" }}
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setProfBusy(true);
+                        try {
+                          await api("/me", "PUT", {
+                            name: profName.trim(),
+                            title: profTitle.trim(),
+                          });
+                          notify("Profile updated");
+                          reload();
+                          setProfileModal(false);
+                        } catch (err) {
+                          notify((err as Error).message);
+                        } finally {
+                          setProfBusy(false);
+                        }
+                      }}
+                    >
+                      <label>
+                        Full name
+                        <input
+                          value={profName}
+                          onChange={(e) => setProfName(e.target.value)}
+                          required
+                        />
+                      </label>
+                      <label>
+                        Role / designation
+                        <input
+                          value={profTitle}
+                          onChange={(e) => setProfTitle(e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        Email
+                        <input value={user?.email || ""} disabled />
+                      </label>
+                      <div className="bar">
+                        <button
+                          type="button"
+                          className="outline"
+                          onClick={() => setProfileModal(false)}
+                        >
+                          Cancel
+                        </button>
+                        <button className="primary" type="submit" disabled={profBusy}>
+                          {profBusy ? "Saving…" : "Update profile"}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <form
+                      className="stack"
+                      style={{ gap: "12px" }}
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (newPw !== confPw) {
+                          notify("New passwords do not match");
+                          return;
+                        }
+                        setPwBusy(true);
+                        try {
+                          await api("/me/password", "PUT", {
+                            old_password: oldPw,
+                            new_password: newPw,
+                          });
+                          notify("Password updated");
+                          setOldPw("");
+                          setNewPw("");
+                          setConfPw("");
+                          setProfileModal(false);
+                        } catch (err) {
+                          notify((err as Error).message);
+                        } finally {
+                          setPwBusy(false);
+                        }
+                      }}
+                    >
+                      <label>
+                        Old password
+                        <input
+                          type="password"
+                          value={oldPw}
+                          onChange={(e) => setOldPw(e.target.value)}
+                          required
+                        />
+                      </label>
+                      <label>
+                        New password
+                        <input
+                          type="password"
+                          value={newPw}
+                          onChange={(e) => setNewPw(e.target.value)}
+                          minLength={8}
+                          required
+                        />
+                      </label>
+                      <label>
+                        Confirm password
+                        <input
+                          type="password"
+                          value={confPw}
+                          onChange={(e) => setConfPw(e.target.value)}
+                          minLength={8}
+                          required
+                        />
+                      </label>
+                      <div className="bar">
+                        <button
+                          type="button"
+                          className="outline"
+                          onClick={() => setProfileModal(false)}
+                        >
+                          Cancel
+                        </button>
+                        <button className="primary" type="submit" disabled={pwBusy}>
+                          {pwBusy ? "Updating…" : "Change password"}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </div>
+            )}
             {folderModal && (
               <div
                 className="overlay"

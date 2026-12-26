@@ -86,11 +86,18 @@ def whoami(u=Depends(me)):
 
 @router.put("/me/profile")
 def update_profile(b: ProfileUpdate, u=Depends(me)):
+    avatar = getattr(b, "avatar", None)
     with db(True) as c:
-        row = c.execute(
-            "UPDATE users SET name=?, title=? WHERE id=? RETURNING *",
-            (b.name.strip(), b.title.strip(), u["id"]),
-        ).fetchone()
+        if avatar is not None:
+            row = c.execute(
+                "UPDATE users SET name=?, title=?, avatar=? WHERE id=? RETURNING *",
+                (b.name.strip(), b.title.strip(), avatar, u["id"]),
+            ).fetchone()
+        else:
+            row = c.execute(
+                "UPDATE users SET name=?, title=? WHERE id=? RETURNING *",
+                (b.name.strip(), b.title.strip(), u["id"]),
+            ).fetchone()
     if not row:
         raise HTTPException(404, "User not found")
     async_sync_mongo()

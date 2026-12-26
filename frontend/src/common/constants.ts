@@ -5,4 +5,5 @@ export const MODS: Record<string, string> = {
   hrms: "HRMS CC",
   dashboard: "Analytics",
   logs: "Logs",
+  profile: "Profile",
 };

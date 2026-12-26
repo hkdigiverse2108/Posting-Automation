@@ -4,6 +4,7 @@ import Sidebar, { Page, pages } from "../components/layout/Sidebar";
 import Login from "../pages/Login";
 import Dashboard from "../pages/Dashboard";
 import SubAdmins from "../pages/SubAdmins";
+import Profile from "../pages/Profile";
 import Logs from "../pages/Logs";
 import HrmsSync from "../pages/HrmsSync";
 import CalendarPage from "../pages/CalendarPage";
@@ -185,6 +186,7 @@ function WorkspacePage() {
               {page === "dashboard" && <Dashboard />}
               {page === "hrms" && <HrmsSync />}
               {page === "team" && <SubAdmins />}
+              {page === "profile" && <Profile />}
               {page === "logs" && <Logs />}
               {!page && <p>Ask an administrator for module access.</p>}
             </div>

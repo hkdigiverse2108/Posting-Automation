@@ -26,6 +26,7 @@ class Sub(BaseModel):
 class ProfileUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
     title: str = Field(default="", max_length=80)
+    avatar: str | None = None
 
 
 class ChangePassword(BaseModel):
