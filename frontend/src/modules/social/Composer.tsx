@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import EmojiPicker, { EmojiStyle } from "emoji-picker-react";
 import {
   Images,
@@ -119,10 +119,108 @@ export default function Composer({
   const [privacy, setPrivacy] = useState(p?.privacy || "private"),
     [kids, setKids] = useState(!!p?.kids),
     [thumbnail, setThumbnail] = useState((p as { thumbnail?: string } | undefined)?.thumbnail || ""),
+    [defaultThumb, setDefaultThumb] = useState(""),
     [thumbModal, setThumbModal] = useState(false),
     [videoFrames, setVideoFrames] = useState<string[]>([]),
     [extractingFrames, setExtractingFrames] = useState(false),
+    [scrubTime, setScrubTime] = useState(0),
+    [scrubDuration, setScrubDuration] = useState(1),
+    scrubberVideoRef = useRef<HTMLVideoElement>(null),
     [q, filter] = useState("");
+  const initialIds = useRef<number[]>(ids);
+  const initialTime = useRef<string>(time);
+  const isDirty = Boolean(
+    title !== (p?.title || entry.title || "") ||
+      caption !== (p?.caption || "") ||
+      media?.id !== (p?.media || entry.asset?.id) ||
+      extraMedia.length > 0 ||
+      thumbnail !== ((p as { thumbnail?: string } | undefined)?.thumbnail || "") ||
+      date !== entry.date ||
+      time !== initialTime.current ||
+      JSON.stringify(ids) !== JSON.stringify(initialIds.current) ||
+      Object.keys(custom).length > 0 ||
+      Object.keys(accountSettings).length > 0,
+  );
+  useEffect(() => {
+    if (!media?.video) {
+      setDefaultThumb("");
+      return;
+    }
+    let cancelled = false;
+    const video = document.createElement("video");
+    video.crossOrigin = "anonymous";
+    video.muted = true;
+    video.preload = "metadata";
+    video.src = `/api/media/${media.id}`;
+    video.onloadedmetadata = () => {
+      if (cancelled) return;
+      video.currentTime = Math.min(0.5, (video.duration || 1) * 0.1);
+    };
+    video.onseeked = () => {
+      if (cancelled) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 360;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        setDefaultThumb(canvas.toDataURL("image/jpeg", 0.85));
+      }
+    };
+    return () => {
+      cancelled = true;
+    };
+  }, [media?.id, media?.video]);
+  const openVideoScrubber = () => {
+    if (!media) return;
+    setScrubTime(0);
+    setScrubDuration(media.duration || 1);
+    setThumbModal(true);
+    setExtractingFrames(true);
+    const video = document.createElement("video");
+    video.crossOrigin = "anonymous";
+    video.muted = true;
+    video.src = `/api/media/${media.id}`;
+    video.onloadedmetadata = async () => {
+      const dur = video.duration || 1;
+      setScrubDuration(dur);
+      const count = 8;
+      const times = Array.from({ length: count }, (_, idx) => (dur * (idx + 0.5)) / count);
+      const frames: string[] = [];
+      const canvas = document.createElement("canvas");
+      for (const t of times) {
+        await new Promise<void>((res) => {
+          video.currentTime = t;
+          video.onseeked = () => {
+            canvas.width = video.videoWidth || 320;
+            canvas.height = video.videoHeight || 180;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+              frames.push(canvas.toDataURL("image/jpeg", 0.75));
+            }
+            res();
+          };
+        });
+      }
+      setVideoFrames(frames);
+      setExtractingFrames(false);
+    };
+    video.onerror = () => setExtractingFrames(false);
+  };
+  const captureCurrentScrubberFrame = () => {
+    const v = scrubberVideoRef.current;
+    if (!v) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = v.videoWidth || 640;
+    canvas.height = v.videoHeight || 360;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+      setThumbnail(canvas.toDataURL("image/jpeg", 0.9));
+      setThumbModal(false);
+    }
+  };
   const { run, error, err, busy } = useJob();
   const accounts = w.accounts.filter((a) => ids.includes(a.id));
   const common =
@@ -432,6 +530,104 @@ export default function Composer({
           {media.video ? " · " + Math.round(media.duration) + "s" : ""}
         </small>
       )}
+      {!view && (media?.video || kind === "video" || kind === "reel" || thumbnail) && (
+        <div
+          className="stack"
+          style={{
+            gap: "8px",
+            padding: "10px",
+            borderRadius: "12px",
+            border: "1px solid var(--line, #e7e2d8)",
+            background: "var(--card, #ffffff)",
+          }}
+        >
+          <div className="bar" style={{ padding: 0 }}>
+            <b style={{ fontSize: "12.5px" }}>Thumbnail / Cover</b>
+            <small style={{ opacity: 0.7 }}>
+              {thumbnail ? "Custom cover" : defaultThumb ? "Auto preview" : "Optional"}
+            </small>
+          </div>
+          {(thumbnail || defaultThumb) && (
+            <div
+              style={{
+                width: "100%",
+                height: "190px",
+                borderRadius: "10px",
+                background: "#181614",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+                border: "1px solid var(--line, #e7e2d8)",
+              }}
+            >
+              <img
+                src={thumbnail || defaultThumb}
+                alt="Post thumbnail cover"
+                style={{
+                  maxWidth: "100%",
+                  maxHeight: "100%",
+                  width: "auto",
+                  height: "auto",
+                  objectFit: "contain",
+                  display: "block",
+                }}
+              />
+            </div>
+          )}
+          <div className="row" style={{ gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+            <label
+              className="outline"
+              style={{
+                padding: "5px 10px",
+                fontSize: "12px",
+                borderRadius: "8px",
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+                border: "1px solid var(--line, #e7e2d8)",
+              }}
+            >
+              Upload image
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === "string") setThumbnail(reader.result);
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+            </label>
+            {media?.video && (
+              <button
+                type="button"
+                className="outline"
+                style={{ padding: "5px 10px", fontSize: "12px" }}
+                onClick={openVideoScrubber}
+              >
+                Pick from video
+              </button>
+            )}
+            {thumbnail && (
+              <button
+                type="button"
+                className="link"
+                style={{ fontSize: "12px" }}
+                onClick={() => setThumbnail("")}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {!view && (
         <div className="stack">
           {accounts.map((a) => (
@@ -540,40 +736,127 @@ export default function Composer({
             )}
           </div>
         )}
-        {thumbModal && (
+        {thumbModal && media && (
         <Modal
-          title="Select a frame from your video"
+          title="Select cover frame from video"
           close={() => setThumbModal(false)}
         >
           <div className="pad stack" style={{ gap: "14px" }}>
-            <div className="row" style={{ gap: "10px", justifyContent: "center", flexWrap: "wrap" }}>
-              {videoFrames.map((frame, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  className="outline"
+            <div
+              style={{
+                width: "100%",
+                height: "320px",
+                borderRadius: "12px",
+                background: "#181614",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+              }}
+            >
+              <video
+                ref={scrubberVideoRef}
+                src={`/api/media/${media.id}`}
+                muted
+                playsInline
+                crossOrigin="anonymous"
+                onLoadedMetadata={(e) => {
+                  const d = e.currentTarget.duration || 1;
+                  setScrubDuration(d);
+                  e.currentTarget.currentTime = scrubTime;
+                }}
+                style={{
+                  maxWidth: "100%",
+                  maxHeight: "100%",
+                  objectFit: "contain",
+                }}
+              />
+            </div>
+            <div className="stack" style={{ gap: "6px" }}>
+              <div className="bar" style={{ padding: 0 }}>
+                <small>Scrub timeline to pick exact frame</small>
+                <small style={{ fontWeight: 700 }}>
+                  {scrubTime.toFixed(1)}s / {scrubDuration.toFixed(1)}s
+                </small>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={scrubDuration || 1}
+                step={0.05}
+                value={scrubTime}
+                onChange={(e) => {
+                  const t = Number(e.target.value);
+                  setScrubTime(t);
+                  if (scrubberVideoRef.current) {
+                    scrubberVideoRef.current.currentTime = t;
+                  }
+                }}
+                style={{ width: "100%", accentColor: "var(--accent, #f5b841)" }}
+              />
+            </div>
+            {extractingFrames ? (
+              <small style={{ opacity: 0.7 }}>Generating video filmstrip…</small>
+            ) : (
+              videoFrames.length > 0 && (
+                <div
                   style={{
-                    padding: "3px",
-                    borderRadius: "10px",
-                    border: thumbnail === frame ? "2px solid var(--ink, #1c1917)" : "1px solid var(--line, #e7e2d8)",
-                  }}
-                  onClick={() => {
-                    setThumbnail(frame);
-                    setThumbModal(false);
+                    display: "grid",
+                    gridTemplateColumns: `repeat(${videoFrames.length}, 1fr)`,
+                    gap: "4px",
+                    borderRadius: "8px",
+                    overflow: "hidden",
+                    border: "1px solid var(--line, #e7e2d8)",
                   }}
                 >
-                  <img
-                    src={frame}
-                    alt={`Frame ${idx + 1}`}
-                    style={{ width: "160px", height: "90px", objectFit: "cover", borderRadius: "7px", display: "block" }}
-                  />
-                </button>
-              ))}
-            </div>
-            <div className="bar">
-              <span />
-              <button type="button" className="outline" onClick={() => setThumbModal(false)}>
+                  {videoFrames.map((frame, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      style={{
+                        padding: 0,
+                        border: "none",
+                        background: "#181614",
+                        cursor: "pointer",
+                        height: "52px",
+                      }}
+                      onClick={() => {
+                        const t = (scrubDuration * (idx + 0.5)) / videoFrames.length;
+                        setScrubTime(t);
+                        if (scrubberVideoRef.current) {
+                          scrubberVideoRef.current.currentTime = t;
+                        }
+                      }}
+                    >
+                      <img
+                        src={frame}
+                        alt={`Frame ${idx + 1}`}
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "contain",
+                          display: "block",
+                        }}
+                      />
+                    </button>
+                  ))}
+                </div>
+              )
+            )}
+            <div className="bar" style={{ padding: 0 }}>
+              <button
+                type="button"
+                className="outline"
+                onClick={() => setThumbModal(false)}
+              >
                 Cancel
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={captureCurrentScrubberFrame}
+              >
+                Use this frame as cover
               </button>
             </div>
           </div>
@@ -707,7 +990,11 @@ export default function Composer({
   return (
     <Modal
       title={p && !copy ? "Edit post" : copy ? "Duplicate post" : "Create post"}
-      close={() =>
+      close={() => {
+        if (!isDirty) {
+          done();
+          return;
+        }
         setConfirmState({
           title: "Close Post",
           message: "Close the post composer? Any unsaved changes will be lost.",
@@ -717,8 +1004,8 @@ export default function Composer({
             setConfirmState(null);
             done();
           },
-        })
-      }
+        });
+      }}
       wide
     >
       <div className="split">
@@ -1488,107 +1775,6 @@ export default function Composer({
               </small>
             </div>
           )}
-          {(yt || accounts.some((a) => a.network === "instagram" || a.network === "facebook")) &&
-            (kind === "video" || kind === "reel") && (
-              <div className="stack" style={{ gap: "6px" }}>
-                <b style={{ fontSize: "13px" }}>Thumbnail / Cover</b>
-                <div className="row" style={{ gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                  <label
-                    className="outline"
-                    style={{
-                      padding: "6px 12px",
-                      fontSize: "12.5px",
-                      borderRadius: "8px",
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      border: "1px solid var(--line, #e7e2d8)",
-                    }}
-                  >
-                    Upload file
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      style={{ display: "none" }}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          if (typeof reader.result === "string") setThumbnail(reader.result);
-                        };
-                        reader.readAsDataURL(file);
-                      }}
-                    />
-                  </label>
-                  {media && (kind === "video" || kind === "reel") && (
-                    <button
-                      type="button"
-                      className="outline"
-                      disabled={extractingFrames}
-                      style={{ padding: "6px 12px", fontSize: "12.5px" }}
-                      onClick={() => {
-                        setExtractingFrames(true);
-                        const video = document.createElement("video");
-                        video.crossOrigin = "anonymous";
-                        video.muted = true;
-                        video.src = `/api/media/${media.id}`;
-                        video.onloadedmetadata = async () => {
-                          const dur = video.duration || 1;
-                          const times = [dur * 0.2, dur * 0.5, dur * 0.8];
-                          const frames: string[] = [];
-                          const canvas = document.createElement("canvas");
-                          for (const t of times) {
-                            await new Promise<void>((res) => {
-                              video.currentTime = t;
-                              video.onseeked = () => {
-                                canvas.width = video.videoWidth || 640;
-                                canvas.height = video.videoHeight || 360;
-                                const ctx = canvas.getContext("2d");
-                                if (ctx) {
-                                  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-                                  frames.push(canvas.toDataURL("image/jpeg", 0.85));
-                                }
-                                res();
-                              };
-                            });
-                          }
-                          setVideoFrames(frames);
-                          setExtractingFrames(false);
-                          setThumbModal(true);
-                        };
-                        video.onerror = () => setExtractingFrames(false);
-                      }}
-                    >
-                      {extractingFrames ? "Loading frames…" : "Select from video"}
-                    </button>
-                  )}
-                  {thumbnail && (
-                    <button
-                      type="button"
-                      className="link"
-                      onClick={() => setThumbnail("")}
-                    >
-                      Remove
-                    </button>
-                  )}
-                </div>
-                {thumbnail && (
-                  <img
-                    src={thumbnail}
-                    alt="YouTube thumbnail"
-                    style={{
-                      width: "160px",
-                      height: "90px",
-                      objectFit: "cover",
-                      borderRadius: "8px",
-                      border: "1px solid var(--line, #e7e2d8)",
-                    }}
-                  />
-                )}
-              </div>
-            )}
           <Customise
             accounts={accounts}
             values={custom}
@@ -1832,40 +2018,127 @@ export default function Composer({
           </div>
         </Modal>
       )}
-      {thumbModal && (
+      {thumbModal && media && (
         <Modal
-          title="Select a frame from your video"
+          title="Select cover frame from video"
           close={() => setThumbModal(false)}
         >
           <div className="pad stack" style={{ gap: "14px" }}>
-            <div className="row" style={{ gap: "10px", justifyContent: "center", flexWrap: "wrap" }}>
-              {videoFrames.map((frame, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  className="outline"
+            <div
+              style={{
+                width: "100%",
+                height: "320px",
+                borderRadius: "12px",
+                background: "#181614",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+              }}
+            >
+              <video
+                ref={scrubberVideoRef}
+                src={`/api/media/${media.id}`}
+                muted
+                playsInline
+                crossOrigin="anonymous"
+                onLoadedMetadata={(e) => {
+                  const d = e.currentTarget.duration || 1;
+                  setScrubDuration(d);
+                  e.currentTarget.currentTime = scrubTime;
+                }}
+                style={{
+                  maxWidth: "100%",
+                  maxHeight: "100%",
+                  objectFit: "contain",
+                }}
+              />
+            </div>
+            <div className="stack" style={{ gap: "6px" }}>
+              <div className="bar" style={{ padding: 0 }}>
+                <small>Scrub timeline to pick exact frame</small>
+                <small style={{ fontWeight: 700 }}>
+                  {scrubTime.toFixed(1)}s / {scrubDuration.toFixed(1)}s
+                </small>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={scrubDuration || 1}
+                step={0.05}
+                value={scrubTime}
+                onChange={(e) => {
+                  const t = Number(e.target.value);
+                  setScrubTime(t);
+                  if (scrubberVideoRef.current) {
+                    scrubberVideoRef.current.currentTime = t;
+                  }
+                }}
+                style={{ width: "100%", accentColor: "var(--accent, #f5b841)" }}
+              />
+            </div>
+            {extractingFrames ? (
+              <small style={{ opacity: 0.7 }}>Generating video filmstrip…</small>
+            ) : (
+              videoFrames.length > 0 && (
+                <div
                   style={{
-                    padding: "3px",
-                    borderRadius: "10px",
-                    border: thumbnail === frame ? "2px solid var(--ink, #1c1917)" : "1px solid var(--line, #e7e2d8)",
-                  }}
-                  onClick={() => {
-                    setThumbnail(frame);
-                    setThumbModal(false);
+                    display: "grid",
+                    gridTemplateColumns: `repeat(${videoFrames.length}, 1fr)`,
+                    gap: "4px",
+                    borderRadius: "8px",
+                    overflow: "hidden",
+                    border: "1px solid var(--line, #e7e2d8)",
                   }}
                 >
-                  <img
-                    src={frame}
-                    alt={`Frame ${idx + 1}`}
-                    style={{ width: "160px", height: "90px", objectFit: "cover", borderRadius: "7px", display: "block" }}
-                  />
-                </button>
-              ))}
-            </div>
-            <div className="bar">
-              <span />
-              <button type="button" className="outline" onClick={() => setThumbModal(false)}>
+                  {videoFrames.map((frame, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      style={{
+                        padding: 0,
+                        border: "none",
+                        background: "#181614",
+                        cursor: "pointer",
+                        height: "52px",
+                      }}
+                      onClick={() => {
+                        const t = (scrubDuration * (idx + 0.5)) / videoFrames.length;
+                        setScrubTime(t);
+                        if (scrubberVideoRef.current) {
+                          scrubberVideoRef.current.currentTime = t;
+                        }
+                      }}
+                    >
+                      <img
+                        src={frame}
+                        alt={`Frame ${idx + 1}`}
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "contain",
+                          display: "block",
+                        }}
+                      />
+                    </button>
+                  ))}
+                </div>
+              )
+            )}
+            <div className="bar" style={{ padding: 0 }}>
+              <button
+                type="button"
+                className="outline"
+                onClick={() => setThumbModal(false)}
+              >
                 Cancel
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={captureCurrentScrubberFrame}
+              >
+                Use this frame as cover
               </button>
             </div>
           </div>

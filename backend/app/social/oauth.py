@@ -136,7 +136,7 @@ def discover(client, flow, code):
         long = exchange(
             client, n, dict(grant_type="fb_exchange_token", fb_exchange_token=token)
         )
-        fields = "id,name,access_token"
+        fields = "id,name,access_token,picture{url}"
         params = dict(fields=fields, limit=100)
         for _ in range(20):
             pages = check(
@@ -148,12 +148,16 @@ def discover(client, flow, code):
             ).json()
             for p in pages["data"]:
                 if p.get("access_token"):
+                    pic = (
+                        ((p.get("picture") or {}).get("data") or {}).get("url")
+                        or f"https://graph.facebook.com/{p['id']}/picture?type=normal"
+                    )
                     yield (
                         p["id"],
                         p["name"],
                         {"access_token": p["access_token"]},
                         0,
-                        f"https://graph.facebook.com/{p['id']}/picture?type=normal",
+                        pic,
                     )
             paging = pages.get("paging", {})
             if not paging.get("next"):
@@ -173,7 +177,10 @@ def discover(client, flow, code):
             part="snippet",
             mine="true",
         ).get("items", []):
-            thumb = channel["snippet"].get("thumbnails", {}).get("default", {}).get("url", "")
+            thumbs = channel["snippet"].get("thumbnails", {})
+            thumb = (
+                (thumbs.get("medium") or thumbs.get("high") or thumbs.get("default") or {}).get("url", "")
+            )
             yield channel["id"], channel["snippet"]["title"], data, expires, thumb
     elif n == "linkedin":
         user = get("https://api.linkedin.com/v2/userinfo")
@@ -202,10 +209,71 @@ def discover(client, flow, code):
         user = check(
             client.get(
                 "https://graph.threads.net/v1.0/me",
-                params=dict(fields="id,username", access_token=long_token),
+                params=dict(
+                    fields="id,username,threads_profile_picture_url",
+                    access_token=long_token,
+                ),
             )
         ).json()
-        yield user["id"], "@" + user["username"], {"access_token": long_token}, th_expires
+        yield (
+            user["id"],
+            "@" + user["username"],
+            {"access_token": long_token},
+            th_expires,
+            user.get("threads_profile_picture_url", ""),
+        )
+
+
+def fetch_avatar(client, account) -> str:
+    n = account["network"]
+    tok = bearer(client, account)
+    if n == "instagram":
+        ig_graph = "https://graph.instagram.com" if tok.startswith("IG") else GRAPH
+        me = check(
+            client.get(
+                ig_graph + "/me",
+                params=dict(fields="profile_picture_url", access_token=tok),
+            )
+        ).json()
+        return me.get("profile_picture_url", "")
+    if n == "facebook":
+        res = check(
+            client.get(
+                GRAPH + "/" + account["external"],
+                params=dict(fields="picture{url}"),
+                headers={"Authorization": "Bearer " + tok},
+            )
+        ).json()
+        return ((res.get("picture") or {}).get("data") or {}).get("url", "")
+    if n == "youtube":
+        items = check(
+            client.get(
+                "https://www.googleapis.com/youtube/v3/channels",
+                params=dict(part="snippet", mine="true"),
+                headers={"Authorization": "Bearer " + tok},
+            )
+        ).json().get("items", [])
+        if items:
+            thumbs = items[0]["snippet"].get("thumbnails", {})
+            return (thumbs.get("medium") or thumbs.get("high") or thumbs.get("default") or {}).get("url", "")
+        return ""
+    if n == "linkedin":
+        user = check(
+            client.get(
+                "https://api.linkedin.com/v2/userinfo",
+                headers={"Authorization": "Bearer " + tok},
+            )
+        ).json()
+        return user.get("picture", "")
+    if n == "x":
+        user = check(
+            client.get(
+                "https://graph.threads.net/v1.0/me",
+                params=dict(fields="threads_profile_picture_url", access_token=tok),
+            )
+        ).json()
+        return user.get("threads_profile_picture_url", "")
+    return ""
 
 
 def bearer(client, account):

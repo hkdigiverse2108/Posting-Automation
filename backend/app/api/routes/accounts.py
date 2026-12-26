@@ -32,16 +32,60 @@ class Update(Name):
     enabled: bool
 
 
+_avatar_checked: set[int] = set()
+
+
+def _backfill_missing_avatars(account_ids: list[int]) -> None:
+    import httpx
+    from app.db.database import db
+    from app.social.oauth import fetch_avatar
+
+    updated = False
+    with httpx.Client(timeout=httpx.Timeout(10, connect=4)) as client:
+        for acc_id in account_ids:
+            try:
+                with db() as c:
+                    row = c.execute(
+                        "SELECT * FROM accounts WHERE id=? AND COALESCE(avatar,'')=''",
+                        (acc_id,),
+                    ).fetchone()
+                if not row:
+                    continue
+                url = fetch_avatar(client, dict(row))
+                if url:
+                    with db(True) as c:
+                        c.execute("UPDATE accounts SET avatar=? WHERE id=?", (url, acc_id))
+                    updated = True
+            except Exception:
+                pass
+    if updated:
+        cache_del("workspace")
+        async_sync_mongo()
+
+
 @router.get("/workspace")
 def workspace(u=Depends(reader)):
     cached = cache_get("workspace")
     if cached is not None:
         return cached
+    accounts = q(
+        """SELECT id,name,network,company,enabled,sandbox,expires,COALESCE(avatar,'') as avatar FROM accounts ORDER BY name"""
+    )[0]
+    missing = [
+        a["id"]
+        for a in accounts
+        if not a["avatar"] and not a["sandbox"] and a["id"] not in _avatar_checked
+    ]
+    if missing:
+        import threading
+
+        _avatar_checked.update(missing)
+        threading.Thread(
+            target=_backfill_missing_avatars, args=(missing,), daemon=True
+        ).start()
     data = dict(
         companies=q("SELECT * FROM companies ORDER BY name")[0],
-        accounts=q(
-            """SELECT id,name,network,company,enabled,sandbox,expires,COALESCE(avatar,'') as avatar FROM accounts ORDER BY name"""
-        )[0],
+        accounts=accounts,
         ready=[n for n in NETWORKS if all(keys(n))],
         live=LIVE,
         limit=MAX_MB,
