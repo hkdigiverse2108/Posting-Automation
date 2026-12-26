@@ -121,6 +121,8 @@ def facebook(c, a, p, m, t):
                 )
             ).json().get("permalink_url")
             if perma:
+                if perma.startswith("/"):
+                    perma = "https://www.facebook.com" + perma
                 return perma
         except Exception:
             pass
