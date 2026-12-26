@@ -247,24 +247,52 @@ export default function Composer({
     : scope;
   const yt = accounts.some((a) => a.network === "youtube");
   const withTimes = accounts.some((a) => custom[a.id]?.when !== undefined);
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const platformLimits: Record<string, number> = {
+    x: 500,
+    linkedin: 3000,
+    instagram: 2200,
+    facebook: 63206,
+    youtube: 5000,
+  };
+  const trimToLimit = (text: string, max: number) => {
+    if (text.length <= max) return text;
+    const cut = text.slice(0, max);
+    const lastBreak = Math.max(cut.lastIndexOf("\n"), cut.lastIndexOf(" "));
+    return (lastBreak > max * 0.6 ? cut.slice(0, lastBreak) : cut).trimEnd();
+  };
   const limit =
     kind === "story"
       ? 5000
       : Math.min(
-        5000,
+        63206,
         ...accounts
           .filter((a) => custom[a.id]?.caption === undefined)
-          .map(
-            (a) =>
-              ({
-                x: 280,
-                linkedin: 3000,
-                instagram: 2200,
-                facebook: 5000,
-                youtube: 5000,
-              })[a.network],
-          ),
+          .map((a) => platformLimits[a.network] ?? 5000),
       );
+  const overLimitAccounts =
+    kind === "story"
+      ? []
+      : accounts.filter((a) => {
+          const text = custom[a.id]?.caption ?? caption;
+          const max = platformLimits[a.network] ?? 5000;
+          return text.length > max;
+        });
+  const autoTrimOverLimit = () => {
+    setCustom((prev) => {
+      const next = { ...prev };
+      for (const a of overLimitAccounts) {
+        const currentText = prev[a.id]?.caption ?? caption;
+        const max = platformLimits[a.network] ?? 5000;
+        next[a.id] = {
+          ...(prev[a.id] || {}),
+          caption: trimToLimit(currentText, max),
+        };
+      }
+      return next;
+    });
+    err("");
+  };
   const toggle = (id: number) =>
     setIds(ids.includes(id) ? ids.filter((k) => k !== id) : [...ids, id]);
   const submit = (action: string) =>
@@ -1506,10 +1534,77 @@ export default function Composer({
                 : kind === "text"
                   ? "Post text"
                   : "Caption"}
-              <small className={caption.length > limit ? "err" : ""}>
-                {caption.length} / {limit}
-              </small>
+              <span className="row" style={{ gap: "8px", alignItems: "center" }}>
+                {overLimitAccounts.length > 0 && (
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={autoTrimOverLimit}
+                    style={{
+                      background: "#fef2f2",
+                      color: "#b91c1c",
+                      border: "1px solid #fecaca",
+                      fontWeight: 600,
+                      fontSize: "11.5px",
+                      padding: "2px 8px",
+                    }}
+                  >
+                    Auto-trim ({overLimitAccounts.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLimitsOpen((v) => !v)}
+                  style={{
+                    background: overLimitAccounts.length ? "#fef2f2" : "transparent",
+                    color: overLimitAccounts.length ? "#b91c1c" : "inherit",
+                    border: overLimitAccounts.length ? "1px solid #fecaca" : "1px solid transparent",
+                    borderRadius: "8px",
+                    padding: "2px 6px",
+                    fontSize: "12px",
+                    fontWeight: overLimitAccounts.length ? 700 : 500,
+                    cursor: "pointer",
+                  }}
+                  title="View character limits per platform"
+                >
+                  {caption.length} / {limit}
+                </button>
+              </span>
             </span>
+            {limitsOpen && accounts.length > 0 && (
+              <div
+                className="stack"
+                style={{
+                  gap: "4px",
+                  padding: "8px 10px",
+                  borderRadius: "10px",
+                  border: "1px solid var(--line, #e7e2d8)",
+                  background: "var(--soft, #f8f6f2)",
+                  fontSize: "12px",
+                }}
+              >
+                {accounts.map((a) => {
+                  const max = kind === "story" ? 5000 : (platformLimits[a.network] ?? 5000);
+                  const len = (custom[a.id]?.caption ?? caption).length;
+                  const over = len > max;
+                  return (
+                    <div
+                      key={a.id}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        color: over ? "#b91c1c" : "inherit",
+                        fontWeight: over ? 600 : 400,
+                      }}
+                    >
+                      <span>{a.name} ({platforms[a.network]})</span>
+                      <span>{len} / {max}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             <textarea
               ref={captionRef}
               rows={4}

@@ -282,20 +282,31 @@ export function Customise({
                   </div>
                 );
               })()}
-              {current.caption !== undefined && (
-                <textarea
-                  rows={3}
-                  aria-label={a.name + " caption"}
-                  placeholder={
-                    story
-                      ? `Custom notes for ${a.name}…`
-                      : `Custom caption for ${a.name}…`
-                  }
-                  value={current.caption}
-                  maxLength={5000}
-                  onChange={(e) => change({ caption: e.target.value })}
-                />
-              )}
+              {current.caption !== undefined && (() => {
+                const maxLen = story
+                  ? 5000
+                  : ({ x: 500, linkedin: 3000, instagram: 2200, facebook: 63206, youtube: 5000 }[a.network] ?? 5000);
+                const over = current.caption.length > maxLen;
+                return (
+                  <div className="stack" style={{ gap: "4px" }}>
+                    <textarea
+                      rows={3}
+                      aria-label={a.name + " caption"}
+                      placeholder={
+                        story
+                          ? `Custom notes for ${a.name}…`
+                          : `Custom caption for ${a.name}…`
+                      }
+                      value={current.caption}
+                      maxLength={63206}
+                      onChange={(e) => change({ caption: e.target.value })}
+                    />
+                    <small className={over ? "err" : ""} style={{ textAlign: "right" }}>
+                      {current.caption.length} / {maxLen}
+                    </small>
+                  </div>
+                );
+              })()}
             </div>
           );
         })}

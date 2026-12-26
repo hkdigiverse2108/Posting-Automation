@@ -18,13 +18,13 @@ router = APIRouter()
 
 class CustomDelivery(BaseModel):
     due: int | None = Field(None, gt=0, lt=32503680000)
-    caption: str | None = Field(None, max_length=5000)
+    caption: str | None = Field(None, max_length=63206)
 
 
 class Post(BaseModel):
     overrides: dict[int, CustomDelivery] = Field(default_factory=dict, max_length=50)
     title: str = Field(min_length=1, max_length=100, pattern=r"\S")
-    caption: str = Field(default="", max_length=5000)
+    caption: str = Field(default="", max_length=63206)
     kind: Literal["image", "reel", "story", "video", "text"]
     media: str | None = None
     accounts: list[int] = Field(max_length=50)
@@ -61,9 +61,22 @@ def validate(b, m, a):
         "Instagram requires a photo or video.",
     )
     if b.kind != "story":
-        limit = {"instagram": 2200, "linkedin": 3000, "x": 280}.get(network, 5000)
+        limit = {
+            "instagram": 2200,
+            "linkedin": 3000,
+            "x": 500,
+            "youtube": 5000,
+            "facebook": 63206,
+        }.get(network, 5000)
+        label = {
+            "x": "Threads",
+            "instagram": "Instagram",
+            "facebook": "Facebook",
+            "linkedin": "LinkedIn",
+            "youtube": "YouTube",
+        }.get(network, network)
         require(
-            len(b.caption) <= limit, f"{network} accepts up to {limit} characters here."
+            len(b.caption) <= limit, f"{label} accepts up to {limit} characters here."
         )
         if network == "youtube":
             require(
@@ -85,7 +98,7 @@ def validate(b, m, a):
         if b.kind == "story":
             require(m["duration"] <= 60, "Use a story of 60 seconds or less.")
         if network == "x":
-            require(m["duration"] <= 140, "Use a video up to 140 seconds for X.")
+            require(m["duration"] <= 300, "Use a video up to 300 seconds for Threads.")
         if network == "instagram":
             require(3 <= m["duration"] <= 900, "Use a 3 to 900 second Instagram video.")
         if network == "facebook" and b.kind == "reel":

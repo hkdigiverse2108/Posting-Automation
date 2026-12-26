@@ -243,7 +243,7 @@ class HrmsImportRequest(BaseModel):
     content_id: str = Field(min_length=1, max_length=120)
     project_name: str = Field(default="HRMS Brand", max_length=80)
     topic_title: str = Field(min_length=1, max_length=100)
-    caption_text: str = Field(default="", max_length=5000)
+    caption_text: str = Field(default="", max_length=63206)
     content_type: str = "Post"
     schedule_date: str = ""
     schedule_time: str = "18:00"
@@ -258,7 +258,7 @@ class HrmsPrepareRequest(BaseModel):
     content_id: str = Field(min_length=1, max_length=120)
     project_name: str = Field(default="", max_length=120)
     topic_title: str = Field(min_length=1, max_length=100)
-    caption_text: str = Field(default="", max_length=5000)
+    caption_text: str = Field(default="", max_length=63206)
     content_type: str = Field(default="Post", max_length=40)
     schedule_date: str = Field(default="", max_length=40)
     media_url: str = ""
