@@ -15,9 +15,11 @@ import {
 } from "lucide-react";
 import { api } from "../services/api";
 import { iso } from "../common/date";
-import { DatePicker, Select, TimePicker } from "../modules/social/DateTimePicker";
+import { DatePicker, Select } from "../modules/social/DateTimePicker";
 import { defaultTimeForDate } from "../modules/social/Schedule";
-import { Net, usable, useDelay, useHub } from "../modules/social/ui";
+import Composer, { type Entry } from "../modules/social/Composer";
+import { useDelay, useHub } from "../modules/social/ui";
+import type { Asset, Kind } from "../types";
 
 interface HrmsProject {
   id: string;
@@ -61,13 +63,11 @@ export default function HrmsSync() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const [selectedItem, setSelectedItem] = useState<HrmsCcItem | null>(null);
-  const [companyId, setCompanyId] = useState(0);
-  const [accountIds, setAccountIds] = useState<number[]>([]);
-  const [scheduleTime, setScheduleTime] = useState("18:00");
-  const [action, setAction] = useState<"schedule" | "draft" | "now">("schedule");
-  const [importing, setImporting] = useState(false);
-  const [importErr, setImportErr] = useState("");
+  const [preparingId, setPreparingId] = useState<string | null>(null);
+  const [composerState, setComposerState] = useState<{
+    entry: Entry;
+    companyId: number;
+  } | null>(null);
 
   useEffect(() => {
     api<{ configured: boolean; items: HrmsProject[] }>("/hrms/projects")
@@ -105,50 +105,50 @@ export default function HrmsSync() {
     load();
   }, [dateFilter, projectFilter, statusFilter, search]);
 
-  const usableAccounts = w.accounts.filter((a) => usable(a, w));
-  const filteredAccounts =
-    companyId > 0 ? usableAccounts.filter((a) => a.company === companyId) : usableAccounts;
-
-  const openImport = (item: HrmsCcItem) => {
-    const matched = w.companies.find(
-      (c) => c.name.trim().toLowerCase() === item.project_name.trim().toLowerCase(),
-    );
-    const targetDate = item.schedule_date || dateFilter || todayStr;
-    setCompanyId(matched?.id ?? 0);
-    setAccountIds([]);
-    setScheduleTime(defaultTimeForDate(targetDate));
-    setAction("schedule");
-    setImportErr("");
-    setSelectedItem(item);
-  };
-
-  const submitImport = async () => {
-    if (!selectedItem || importing) return;
-    setImporting(true);
-    setImportErr("");
+  const openImport = async (item: HrmsCcItem) => {
+    if (preparingId) return;
+    setPreparingId(item.id);
     try {
-      await api("/hrms/import", "POST", {
-        content_id: selectedItem.id,
-        project_name: selectedItem.project_name,
-        topic_title: selectedItem.topic_title || "HRMS Post",
-        caption_text: selectedItem.caption_text || "",
-        content_type: selectedItem.content_type || "Post",
-        schedule_date: selectedItem.schedule_date || dateFilter || todayStr,
-        schedule_time: scheduleTime,
-        media_url: selectedItem.media_url || "",
-        thumbnail_url: selectedItem.thumbnail_url || "",
-        company_id: companyId,
-        accounts: accountIds,
-        action,
+      const targetDate = item.schedule_date || dateFilter || todayStr;
+      const safeDate = targetDate < todayStr ? todayStr : targetDate;
+      const res = await api<{
+        company_id: number;
+        kind: Kind;
+        title: string;
+        caption: string;
+        date: string;
+        media: Asset | null;
+        thumbnail: string;
+        hrms_content_id: string;
+      }>("/hrms/prepare", "POST", {
+        content_id: item.id,
+        project_name: item.project_name || "",
+        topic_title: item.topic_title || "HRMS Post",
+        caption_text: item.caption_text || "",
+        content_type: item.content_type || "Post",
+        schedule_date: safeDate,
+        media_url: item.media_url || "",
+        thumbnail_url: item.thumbnail_url || "",
       });
-      setSelectedItem(null);
-      notify("Imported from HRMS CC & downloaded media");
-      reload();
-      load();
+      setComposerState({
+        companyId: res.company_id || 0,
+        entry: {
+          date: res.date && res.date >= todayStr ? res.date : todayStr,
+          time: defaultTimeForDate(
+            res.date && res.date >= todayStr ? res.date : todayStr,
+          ),
+          kind: res.kind,
+          title: res.title,
+          caption: res.caption,
+          asset: res.media || undefined,
+          thumbnail: res.thumbnail || "",
+          hrms_content_id: res.hrms_content_id,
+        },
+      });
     } catch (e) {
-      setImportErr((e as Error).message || "Import failed");
+      notify((e as Error).message || "Failed to prepare HRMS media");
     } finally {
-      setImporting(false);
+      setPreparingId(null);
     }
   };
 
@@ -476,9 +476,12 @@ export default function HrmsSync() {
                       type="button"
                       className="dark"
                       style={{ flexShrink: 0 }}
+                      disabled={preparingId === item.id}
+                      aria-busy={preparingId === item.id}
                       onClick={() => openImport(item)}
                     >
-                      <DownloadCloud size={15} /> Import &amp; Schedule
+                      <DownloadCloud size={15} />{" "}
+                      {preparingId === item.id ? "Preparing…" : "Import & Schedule"}
                     </button>
                   )}
                 </div>
@@ -488,109 +491,17 @@ export default function HrmsSync() {
         </div>
       )}
 
-      {selectedItem && (
-        <div className="overlay">
-          <div className="modal" style={{ maxWidth: "460px" }}>
-            <h2>Import from HRMS CC</h2>
-            <p style={{ fontSize: "13px", opacity: 0.8, marginBottom: "12px" }}>
-              <strong>{selectedItem.topic_title}</strong> ({selectedItem.project_name} ·{" "}
-              {selectedItem.content_type})
-            </p>
-            <div className="stack" style={{ gap: "10px" }}>
-              <label>
-                Target Brand
-                <Select
-                  value={companyId}
-                  onChange={(v) => setCompanyId(Number(v))}
-                  searchPlaceholder="Search brand…"
-                  options={[
-                    { value: 0, label: `Auto-create / match "${selectedItem.project_name}"` },
-                    ...w.companies.map((c) => ({ value: c.id, label: c.name })),
-                  ]}
-                />
-              </label>
-
-              <div>
-                <span style={{ fontWeight: 600, fontSize: "13px" }}>Destination Accounts</span>
-                <div className="stack" style={{ gap: "6px", marginTop: "6px" }}>
-                  {filteredAccounts.length === 0 ? (
-                    <small>No active accounts for this brand. You can still save as draft.</small>
-                  ) : (
-                    filteredAccounts.map((a) => (
-                      <label key={a.id} className="row" style={{ gap: "8px" }}>
-                        <input
-                          type="checkbox"
-                          checked={accountIds.includes(a.id)}
-                          onChange={() =>
-                            setAccountIds((prev) =>
-                              prev.includes(a.id) ? prev.filter((x) => x !== a.id) : [...prev, a.id],
-                            )
-                          }
-                        />
-                        <Net n={a.network} />
-                        <span>{a.name}</span>
-                      </label>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="row" style={{ gap: "10px" }}>
-                <label style={{ flex: 1 }}>
-                  Time
-                  <TimePicker
-                    value={scheduleTime}
-                    minTime={
-                      (selectedItem.schedule_date || dateFilter || todayStr) === todayStr
-                        ? new Date().toTimeString().slice(0, 5)
-                        : undefined
-                    }
-                    onChange={setScheduleTime}
-                  />
-                </label>
-                <label style={{ flex: 1 }}>
-                  Action
-                  <Select
-                    value={action}
-                    onChange={(v) => setAction(v as "schedule" | "draft" | "now")}
-                    searchPlaceholder="Search action…"
-                    options={[
-                      { value: "schedule", label: "Schedule" },
-                      { value: "draft", label: "Save draft" },
-                      { value: "now", label: "Post now" },
-                    ]}
-                  />
-                </label>
-              </div>
-
-              {importErr && (
-                <p className="err" role="alert">
-                  {importErr}
-                </p>
-              )}
-
-              <div className="head" style={{ marginTop: "8px" }}>
-                <button
-                  type="button"
-                  className="chip"
-                  disabled={importing}
-                  onClick={() => setSelectedItem(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="dark"
-                  disabled={importing}
-                  aria-busy={importing}
-                  onClick={submitImport}
-                >
-                  {importing ? "Downloading & saving…" : "Confirm Import"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {composerState && (
+        <Composer
+          entry={composerState.entry}
+          scope={{ company: composerState.companyId, account: 0 }}
+          close={() => setComposerState(null)}
+          saved={() => {
+            setComposerState(null);
+            reload();
+            load();
+          }}
+        />
       )}
     </div>
   );

@@ -163,18 +163,12 @@ export default function Accounts({
                 }
                 if (w.ready.includes(n)) {
                   run(async () => {
-                    let targetCompany = group;
-                    if (!targetCompany) {
-                      const created = await api("/companies", "POST", { name: "My Brand" });
-                      targetCompany = created.id;
-                      setGroup(targetCompany);
-                      reload();
-                    }
                     const result = await api("/connect", "POST", {
-                      company: targetCompany,
+                      company: group || 0,
                       network: n,
                       name: "",
                       org: "",
+                      invite: Boolean(invite),
                     });
                     if (result.url) {
                       if (invite) {

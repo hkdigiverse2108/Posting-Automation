@@ -254,6 +254,80 @@ class HrmsImportRequest(BaseModel):
     action: Literal["schedule", "draft", "now"] = "schedule"
 
 
+class HrmsPrepareRequest(BaseModel):
+    content_id: str = Field(min_length=1, max_length=120)
+    project_name: str = Field(default="", max_length=120)
+    topic_title: str = Field(min_length=1, max_length=100)
+    caption_text: str = Field(default="", max_length=5000)
+    content_type: str = Field(default="Post", max_length=40)
+    schedule_date: str = Field(default="", max_length=40)
+    media_url: str = ""
+    thumbnail_url: str = ""
+
+
+@router.post("/hrms/prepare")
+def prepare_from_hrms(b: HrmsPrepareRequest, u=Depends(editor)):
+    base, _ = _hrms_config()
+    with db() as c:
+        brand_name = (b.project_name or "").strip()[:80]
+        row = (
+            c.execute(
+                "SELECT id FROM companies WHERE id>0 AND fold(name)=fold(?)",
+                (brand_name,),
+            ).fetchone()
+            if brand_name
+            else None
+        )
+        company_id = row[0] if row else 0
+
+    ct = (b.content_type or "Post").strip().lower()
+    mapped_kind: Literal["image", "reel", "story", "video", "text"]
+    if ct == "reel":
+        mapped_kind = "reel"
+    elif ct == "story":
+        mapped_kind = "story"
+    elif b.media_url.strip():
+        mapped_kind = "image"
+    else:
+        mapped_kind = "text"
+
+    media_obj = None
+    if b.media_url.strip():
+        media_kind: Literal["", "image", "video", "story", "reel"] = (
+            "reel" if mapped_kind == "reel" else "story" if mapped_kind == "story" else ""
+        )
+        media_id, is_video = download_remote_media(
+            b.media_url,
+            base,
+            company_id,
+            0,
+            b.topic_title,
+            media_kind,
+        )
+        if is_video and mapped_kind == "image":
+            mapped_kind = "reel"
+        with db() as c:
+            m = c.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
+            if m:
+                media_obj = dict(m)
+
+    thumbnail_data = ""
+    if b.thumbnail_url.strip():
+        thumbnail_data = download_remote_thumbnail(b.thumbnail_url, base)
+
+    date_part = (b.schedule_date or datetime.now().strftime("%Y-%m-%d")).split("T")[0]
+    return {
+        "company_id": company_id,
+        "kind": mapped_kind,
+        "title": b.topic_title.strip()[:100],
+        "caption": b.caption_text,
+        "date": date_part,
+        "media": media_obj,
+        "thumbnail": thumbnail_data,
+        "hrms_content_id": b.content_id,
+    }
+
+
 @router.post("/hrms/import")
 def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
     base, _ = _hrms_config()

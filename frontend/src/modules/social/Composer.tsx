@@ -42,6 +42,9 @@ export type Entry = {
   asset?: Asset;
   kind?: Kind;
   title?: string;
+  caption?: string;
+  thumbnail?: string;
+  hrms_content_id?: string;
   post?: Post;
   copy?: boolean;
   view?: boolean;
@@ -98,7 +101,7 @@ export default function Composer({
       : "image"),
   );
   const [title, setTitle] = useState(p?.title || entry.title || ""),
-    [caption, setCaption] = useState(p?.caption || ""),
+    [caption, setCaption] = useState(p?.caption || entry.caption || ""),
     [media, setMedia] = useState<Asset | undefined>(
       p?.media ? { ...p, id: p.media, name: p.filename } : entry.asset,
     ),
@@ -120,7 +123,9 @@ export default function Composer({
   );
   const [privacy, setPrivacy] = useState(p?.privacy || "private"),
     [kids, setKids] = useState(!!p?.kids),
-    [thumbnail, setThumbnail] = useState((p as { thumbnail?: string } | undefined)?.thumbnail || ""),
+    [thumbnail, setThumbnail] = useState(
+      (p as { thumbnail?: string } | undefined)?.thumbnail || entry.thumbnail || "",
+    ),
     [defaultThumb, setDefaultThumb] = useState(""),
     [thumbModal, setThumbModal] = useState(false),
     [videoFrames, setVideoFrames] = useState<string[]>([]),
@@ -296,6 +301,7 @@ export default function Composer({
           kids,
           thumbnail,
           media_ids: media ? [media.id, ...extraMedia.map((x) => x.id)] : [],
+          hrms_content_id: entry.hrms_content_id || "",
           action,
           due,
           overrides,
@@ -1221,41 +1227,23 @@ export default function Composer({
                 </button>
               </div>
             </div>
-            {w.accounts.length > 5 && (
-              <input
-                placeholder="Find company or account"
-                value={q}
-                onChange={(e) => filter(e.target.value)}
-              />
-            )}
             <div className="targets">
-              {[...w.companies]
-                .filter((g) => !customerFilter || g.id === customerFilter)
-                .sort(
-                  (a, b) =>
-                    Number(
-                      b.id ===
-                      (scope.company ||
-                        w.accounts.find((x) => x.id === scope.account)
-                          ?.company),
-                    ) -
-                    Number(
-                      a.id ===
-                      (scope.company ||
-                        w.accounts.find((x) => x.id === scope.account)
-                          ?.company),
-                    ),
-                )
-                .map((g) => {
-                  const list = w.accounts.filter(
-                    (a) =>
-                      a.company === g.id &&
-                      (usable(a, w) || ids.includes(a.id)) &&
-                      (g.name + a.name + a.network)
-                        .toLowerCase()
-                        .includes(q.toLowerCase()),
-                  );
-                  if (!list.length) return null;
+              {customerFilter === 0 && ids.length === 0 ? (
+                <small style={{ opacity: 0.72, padding: "6px 0", display: "block" }}>
+                  Select a company from "All companies" or click "Browse all" to choose channels.
+                </small>
+              ) : (
+                [...w.companies, ...(w.accounts.some((a) => a.company === 0) ? [{ id: 0, name: "Standalone" }] : [])]
+                  .filter((g) => (customerFilter ? g.id === customerFilter : true))
+                  .map((g) => {
+                    const list = w.accounts.filter(
+                      (a) =>
+                        a.company === g.id &&
+                        (customerFilter === g.id
+                          ? usable(a, w) || ids.includes(a.id)
+                          : ids.includes(a.id)),
+                    );
+                    if (!list.length) return null;
                   const enabled = list
                     .filter(
                       (a) => isCompatible(a.network, kind) && usable(a, w),
@@ -1346,7 +1334,8 @@ export default function Composer({
                       </div>
                     </div>
                   );
-                })}
+                })
+              )}
             </div>
             {!w.accounts.some((a) => usable(a, w)) && (
               <small>

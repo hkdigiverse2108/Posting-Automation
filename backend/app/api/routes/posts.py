@@ -33,6 +33,7 @@ class Post(BaseModel):
     kids: bool = False
     thumbnail: str = ""
     media_ids: list[str] = []
+    hrms_content_id: str = ""
     action: Literal["draft", "schedule", "now"]
     revision: int = 0
 
@@ -172,8 +173,8 @@ def save(b, u, i=None):
                 c.execute("DELETE FROM deliveries WHERE post=?", (i,))
             else:
                 post_id = c.execute(
-                    "INSERT INTO posts(title,caption,kind,media,due,privacy,kids,thumbnail,media_ids,owner) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (*data, u["id"]),
+                    "INSERT INTO posts(title,caption,kind,media,due,privacy,kids,thumbnail,media_ids,owner,hrms_content_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (*data, u["id"], b.hrms_content_id),
                 ).lastrowid
             ids.append(post_id)
             c.executemany(

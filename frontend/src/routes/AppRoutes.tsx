@@ -81,6 +81,10 @@ function WorkspacePage() {
       choose(query.get("select")!);
       manage(0);
     }
+    if (query.get("connected")) {
+      const name = query.get("name");
+      notify(name ? `${name} connected successfully` : "Channel connected successfully");
+    }
     const connStatus = query.get("connection");
     const connReason = query.get("reason");
     if (connStatus === "empty") {

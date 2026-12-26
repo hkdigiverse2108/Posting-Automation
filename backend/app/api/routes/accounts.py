@@ -1,8 +1,8 @@
 import secrets
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.api.deps import admin, reader
@@ -22,9 +22,10 @@ class Name(BaseModel):
 
 class Connection(BaseModel):
     network: str
-    company: int
+    company: int = 0
     org: str = Field(default="", pattern=r"^[0-9]{0,25}$")
     name: str = Field(default="", max_length=80)
+    invite: bool = False
 
 
 class Update(Name):
@@ -84,7 +85,7 @@ def workspace(u=Depends(reader)):
             target=_backfill_missing_avatars, args=(missing,), daemon=True
         ).start()
     data = dict(
-        companies=q("SELECT * FROM companies ORDER BY name")[0],
+        companies=q("SELECT * FROM companies WHERE id>0 ORDER BY name")[0],
         accounts=accounts,
         ready=[n for n in NETWORKS if all(keys(n))],
         live=LIVE,
@@ -208,11 +209,10 @@ def regroup(i: int, b: Regroup, u=Depends(admin)):
 
 @router.post("/connect")
 def connect(b: Connection, u=Depends(admin)):
-    if (
-        b.network not in NETWORKS
-        or not q("SELECT 1 FROM companies WHERE id=?", b.company)[0]
+    if b.network not in NETWORKS or (
+        b.company != 0 and not q("SELECT 1 FROM companies WHERE id=?", b.company)[0]
     ):
-        raise HTTPException(400, "Choose a company and platform")
+        raise HTTPException(400, "Choose a valid platform")
     if not LIVE:
         if not b.name.strip():
             raise HTTPException(400, "Enter an account name")
@@ -227,7 +227,46 @@ def connect(b: Connection, u=Depends(admin)):
         return {}
     if not all(keys(b.network)):
         raise HTTPException(400, "Configure this provider in backend/.env first")
-    return {"url": start(b.network, b.org, b.company, u["id"])}
+    return {"url": start(b.network, b.org, b.company, u["id"], invite=b.invite)}
+
+
+def _public_result_html(title: str, message: str, ok: bool = True) -> HTMLResponse:
+    import html
+
+    color = "#15803d" if ok else "#b91c1c"
+    bg = "#f0fdf4" if ok else "#fef2f2"
+    border = "#86efac" if ok else "#fecaca"
+    safe_title = html.escape(title)
+    safe_msg = html.escape(message)
+    return HTMLResponse(
+        f"""<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{safe_title}</title>
+<style>
+body{{font-family:system-ui,-apple-system,sans-serif;background:#f7f4ec;color:#1c1917;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}}
+.box{{background:#fff;border:1px solid {border};border-radius:16px;padding:28px;max-width:440px;width:100%;box-shadow:0 12px 30px rgba(0,0,0,.08);text-align:center}}
+.badge{{display:inline-block;padding:6px 12px;border-radius:999px;background:{bg};color:{color};font-weight:700;font-size:13px;margin-bottom:12px}}
+h1{{margin:0 0 8px;font-size:20px}}
+p{{margin:0;font-size:14px;opacity:.8;line-height:1.5}}
+</style></head>
+<body><div class="box"><div class="badge">{"Connected" if ok else "Connection Error"}</div><h1>{safe_title}</h1><p>{safe_msg}</p></div></body></html>"""
+    )
+
+
+def _save_discovered_accounts(company: int, network: str, items: list) -> list[str]:
+    names: list[str] = []
+    with db(True) as c:
+        for ext, name, tok, exp, *rest in items:
+            avatar = rest[0] if rest else ""
+            c.execute(
+                """INSERT INTO accounts(company,network,name,external,token,expires,sandbox,avatar) VALUES(?,?,?,?,?,?,0,?)
+            ON CONFLICT(network,external) DO UPDATE SET token=excluded.token,expires=excluded.expires,avatar=excluded.avatar,enabled=1""",
+                (company, network, name, ext, seal(tok), exp, avatar),
+            )
+            names.append(name)
+    cache_del("workspace")
+    async_sync_mongo()
+    return names
 
 
 @router.get("/connect/callback")
@@ -240,8 +279,13 @@ def callback(state: str = "", code: str = ""):
     if not row or not code:
         return RedirectResponse("/?connection=cancelled")
     flow = unseal(row[0]["payload"])
+    is_invite = bool(flow.get("invite"))
     if "verifier" not in flow or not LIVE:
-        return RedirectResponse("/?connection=expired")
+        return (
+            _public_result_html("Link expired", "This connection link has expired. Ask your admin for a new link.", False)
+            if is_invite
+            else RedirectResponse("/?connection=expired")
+        )
     try:
         with httpx.Client(timeout=25) as client:
             items = list(discover(client, flow, code))
@@ -250,19 +294,103 @@ def callback(state: str = "", code: str = ""):
         from urllib.parse import quote
 
         logging.exception("OAuth callback failed for %s: %s", flow.get("n"), exc)
+        if is_invite:
+            return _public_result_html("Connection failed", str(exc)[:160], False)
         reason = quote(str(exc)[:140])
         return RedirectResponse(f"/?connection=failed&reason={reason}")
     if not items:
-        return RedirectResponse("/?connection=empty")
+        return (
+            _public_result_html("No accounts found", "No pages or channels were returned. Make sure you granted access.", False)
+            if is_invite
+            else RedirectResponse("/?connection=empty")
+        )
+    if len(items) == 1:
+        names = _save_discovered_accounts(flow["company"], flow["n"], items)
+        if is_invite:
+            return _public_result_html(
+                f"{names[0]} connected!",
+                "Your channel has been connected successfully. You can close this window now.",
+                True,
+            )
+        from urllib.parse import quote
+
+        return RedirectResponse("/?connected=1&name=" + quote(names[0]))
     key = secrets.token_urlsafe(32)
     q(
         "INSERT INTO flows VALUES(?,?,?,?)",
         key,
         row[0]["owner"],
         now() + 600,
-        seal(dict(items=items, network=flow["n"], company=flow["company"])),
+        seal(dict(items=items, network=flow["n"], company=flow["company"], invite=is_invite)),
     )
+    if is_invite:
+        return RedirectResponse("/api/connect/select/" + key)
     return RedirectResponse("/?select=" + key)
+
+
+@router.get("/connect/select/{key}")
+def public_select_page(key: str):
+    import html
+
+    with db() as c:
+        row = c.execute(
+            "SELECT payload FROM flows WHERE id=? AND expires>=?",
+            (key, now()),
+        ).fetchone()
+    data = unseal(row[0]) if row else {}
+    if not data.get("items") or not data.get("invite") or not LIVE:
+        return _public_result_html("Link expired", "This selection session has expired. Ask your admin for a new link.", False)
+    rows_html = []
+    for x in data["items"]:
+        ext = html.escape(str(x[0]))
+        name = html.escape(str(x[1]))
+        avatar = html.escape(str(x[4])) if len(x) > 4 and x[4] else ""
+        img = f'<img src="{avatar}" style="width:28px;height:28px;border-radius:50%;object-fit:cover">' if avatar else ""
+        rows_html.append(
+            f'<label style="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #e7e2d8;border-radius:10px;cursor:pointer">'
+            f'<input type="checkbox" name="ids" value="{ext}">{img}<span style="font-weight:500">{name}</span></label>'
+        )
+    return HTMLResponse(
+        f"""<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Choose accounts</title>
+<style>
+body{{font-family:system-ui,-apple-system,sans-serif;background:#f7f4ec;color:#1c1917;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}}
+.box{{background:#fff;border:1px solid #e7e2d8;border-radius:16px;padding:24px;max-width:460px;width:100%;box-shadow:0 12px 30px rgba(0,0,0,.08)}}
+h1{{margin:0 0 14px;font-size:20px}}
+.list{{display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;margin-bottom:16px}}
+button{{width:100%;padding:12px;border:none;border-radius:10px;background:#1c1917;color:#fff;font-weight:600;font-size:14px;cursor:pointer}}
+</style></head>
+<body><form class="box" method="post" action="/api/connect/select/{html.escape(key)}">
+<h1>Choose accounts to connect</h1>
+<div class="list">{"".join(rows_html)}</div>
+<button type="submit">Connect selected</button>
+</form></body></html>"""
+    )
+
+
+@router.post("/connect/select/{key}")
+async def public_select_submit(key: str, request: Request):
+    form_data = await request.form()
+    ids = [str(v) for v in form_data.getlist("ids")]
+    with db(True) as c:
+        row = c.execute(
+            "SELECT payload FROM flows WHERE id=? AND expires>=?",
+            (key, now()),
+        ).fetchone()
+        data = unseal(row[0]) if row else {}
+        if not data.get("items") or not data.get("invite") or not LIVE:
+            return _public_result_html("Link expired", "This selection session has expired.", False)
+        chosen = [item for item in data["items"] if item[0] in ids]
+        if not chosen:
+            return _public_result_html("No account selected", "Go back and select at least one account.", False)
+        c.execute("DELETE FROM flows WHERE id=?", (key,))
+    names = _save_discovered_accounts(data["company"], data["network"], chosen)
+    return _public_result_html(
+        f"{len(names)} channel(s) connected!",
+        "Your channels have been connected successfully. You can close this window now.",
+        True,
+    )
 
 
 def selection(c, key, u):

@@ -65,6 +65,9 @@ def init_db():
         lcols = {r[1] for r in c.execute("PRAGMA table_info(logs)").fetchall()}
         if "release_url" not in lcols:
             c.execute("ALTER TABLE logs ADD COLUMN release_url TEXT DEFAULT ''")
+        c.execute(
+            "INSERT OR IGNORE INTO companies(id, name) VALUES(0, '__ungrouped__')"
+        )
         install(c)
         prepare(c)
         if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():

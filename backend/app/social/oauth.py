@@ -75,7 +75,7 @@ def keys(n):
     return pair
 
 
-def start(n, org, company, owner):
+def start(n, org, company, owner, invite: bool = False):
     url, _, scope = PROVIDERS[n]
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     if n == "linkedin" and org:
@@ -101,7 +101,7 @@ def start(n, org, company, owner):
         state,
         owner,
         now() + 600,
-        seal(dict(n=n, org=org, company=company, verifier=verifier)),
+        seal(dict(n=n, org=org, company=company, verifier=verifier, invite=invite)),
     )
     return url + "?" + urlencode(params)
 
