@@ -72,6 +72,7 @@ export interface Post extends Omit<Asset, "id" | "name"> {
   kids: number;
   revision: number;
   settings?: Record<string, Record<string, unknown>>;
+  thumbnail?: string;
   deliveries: Delivery[];
 }
 export type Scope = { company: number; account: number };

@@ -618,11 +618,11 @@ export default function CalendarPage({
             <Badges p={p} w={w} />
           </div>
           <div className="inline">
-            {p.media && (
+            {(p.thumbnail || p.media) && (
               <img
                 draggable={false}
                 loading="lazy"
-                src={mediaUrl(p.media, true)}
+                src={p.thumbnail || mediaUrl(p.media!, true)}
                 alt=""
               />
             )}
@@ -1138,8 +1138,8 @@ export default function CalendarPage({
                     <b>{clock(p)}</b>
                     <small>{readable(new Date(p.due * 1000))}</small>
                   </div>
-                  {p.media ? (
-                    <img loading="lazy" src={mediaUrl(p.media, true)} alt="" />
+                  {(p.thumbnail || p.media) ? (
+                    <img loading="lazy" src={p.thumbnail || mediaUrl(p.media!, true)} alt="" />
                   ) : (
                     <span className="blankpic">
                       <I />
