@@ -190,7 +190,9 @@ function WorkspacePage() {
                   }}
                 />
               )}
-              {page === "dashboard" && <Dashboard />}
+              {page === "dashboard" && (
+                <Dashboard scope={scope} setScope={setScope} />
+              )}
               {page === "hrms" && <HrmsSync />}
               {page === "team" && <SubAdmins />}
               {page === "profile" && <Profile />}

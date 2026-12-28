@@ -179,10 +179,20 @@ export default function Sidebar({
   }, [collapsed]);
   const filter = (company = 0, account = 0) => {
     setScope({ company, account });
-    change(page === "media" ? "media" : "calendar");
+    change(
+      page === "media"
+        ? "media"
+        : page === "dashboard"
+        ? "dashboard"
+        : "calendar",
+    );
   };
   const query = search.trim().toLowerCase();
-  const showChannelsPane = allowed.includes("calendar") && page === "calendar";
+  const isAnalytics = page === "dashboard";
+  const canEditChannels = owner && !isAnalytics;
+  const showChannelsPane =
+    (allowed.includes("calendar") && page === "calendar") ||
+    (allowed.includes("dashboard") && isAnalytics);
   return (
     <aside className={showChannelsPane ? "cal-aside" : "classic-aside"}>
       <div className="nav-rail">
@@ -303,7 +313,7 @@ export default function Sidebar({
               <div className="bar" style={{ marginBottom: "10px", padding: "0 2px" }}>
                 <b style={{ fontSize: "16px", letterSpacing: "-0.02em" }}>Channels</b>
                 <span style={{ display: "inline-flex", gap: "4px", alignItems: "center" }}>
-                  {owner && (
+                  {canEditChannels && (
                     <>
                       <button
                         className="icon"
@@ -342,7 +352,7 @@ export default function Sidebar({
                   </button>
                 </span>
               </div>
-              {owner && (
+              {canEditChannels && (
                 <div className="row" style={{ gap: "8px", marginBottom: "10px" }}>
                   <button
                     className="outline grow"
@@ -363,7 +373,7 @@ export default function Sidebar({
                   </button>
                 </div>
               )}
-              {w.accounts.length > 3 && (
+              {(isAnalytics || w.accounts.length > 3) && (
                 <div className="search compact" style={{ marginBottom: "8px" }}>
                   <Search />
                   <input
@@ -473,7 +483,7 @@ export default function Sidebar({
                         <span className="truncate">{a.name}</span>
                         {!a.enabled && <small>Off</small>}
                       </button>
-                      {owner && (
+                      {canEditChannels && (
                         <button
                           type="button"
                           className="icon"
@@ -487,7 +497,7 @@ export default function Sidebar({
                           <MoreVertical size={14} />
                         </button>
                       )}
-                      {owner && menuId === a.id && (
+                      {canEditChannels && menuId === a.id && (
                         <div
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => e.stopPropagation()}
@@ -644,7 +654,7 @@ export default function Sidebar({
                     >
                       <b className="truncate">{g.name}</b>
                     </button>
-                    {owner && (
+                    {canEditChannels && (
                       <>
                         <button
                           type="button"
@@ -791,7 +801,7 @@ export default function Sidebar({
                           <span className="truncate">{a.name}</span>
                           {!a.enabled && <small>Off</small>}
                         </button>
-                        {owner && (
+                        {canEditChannels && (
                           <button
                             type="button"
                             className="icon"
