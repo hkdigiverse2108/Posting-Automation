@@ -305,6 +305,192 @@ def post_thumbnail(i: int, ticket: str):
     return Response(content=base64.b64decode(b64), media_type=ctype)
 
 
+def _extract_fb_id(remote: str) -> str:
+    s = (remote or "").strip()
+    if not s:
+        return ""
+    if not s.startswith("http"):
+        return s
+    import re
+    for pat in (r"/reel/(\d+)", r"/videos/(\d+)", r"story_fbid=(\d+)", r"fbid=(\d+)", r"/posts/([^/?#]+)"):
+        m = re.search(pat, s)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _fetch_post_stats_rows(client, rows):
+    from urllib.parse import quote
+    from app.core.config import LI_VERSION
+    from app.social.oauth import bearer
+    from app.social.publish import GRAPH
+
+    totals = {"views": 0, "reach": 0, "saves": 0, "likes": 0, "comments": 0, "shares": 0}
+    for r in rows:
+        net = r["network"]
+        remote = str(r["remote"] or "").strip()
+        if not remote:
+            continue
+        try:
+            tok = bearer(client, dict(r))
+        except Exception:
+            continue
+
+        if net == "youtube":
+            try:
+                res = client.get(
+                    "https://www.googleapis.com/youtube/v3/videos",
+                    params={"part": "statistics", "id": remote},
+                    headers={"Authorization": "Bearer " + tok},
+                )
+                if res.status_code == 200:
+                    items = res.json().get("items") or []
+                    if items:
+                        st = items[0].get("statistics") or {}
+                        totals["views"] += int(st.get("viewCount", 0))
+                        totals["likes"] += int(st.get("likeCount", 0))
+                        totals["comments"] += int(st.get("commentCount", 0))
+                        totals["saves"] += int(st.get("favoriteCount", 0))
+            except Exception:
+                pass
+
+        elif net == "facebook":
+            fb_id = _extract_fb_id(remote)
+            if not fb_id:
+                continue
+            skip_insights = False
+            try:
+                res = client.get(
+                    f"{GRAPH}/{fb_id}",
+                    params={"fields": "likes.summary(true),comments.summary(true),shares"},
+                    headers={"Authorization": "Bearer " + tok},
+                )
+                if res.status_code == 200:
+                    data = res.json() or {}
+                    totals["likes"] += int(((data.get("likes") or {}).get("summary") or {}).get("total_count", 0))
+                    totals["comments"] += int(((data.get("comments") or {}).get("summary") or {}).get("total_count", 0))
+                    totals["shares"] += int((data.get("shares") or {}).get("count", 0))
+                else:
+                    err_code = ((res.json() or {}).get("error") or {}).get("code")
+                    if err_code in (10, 12, 190):
+                        skip_insights = True
+            except Exception:
+                pass
+            if not skip_insights:
+                for metrics in ("post_impressions_unique,post_impressions", "total_video_views", "blue_reels_play_count"):
+                    try:
+                        ins = client.get(
+                            f"{GRAPH}/{fb_id}/insights",
+                            params={"metric": metrics},
+                            headers={"Authorization": "Bearer " + tok},
+                        )
+                        if ins.status_code == 200:
+                            for item in ins.json().get("data") or []:
+                                name = item.get("name")
+                                vals = item.get("values") or []
+                                val = int(vals[0].get("value", 0)) if vals and isinstance(vals[0].get("value"), (int, float)) else 0
+                                if name == "post_impressions_unique":
+                                    totals["reach"] += val
+                                elif name in ("total_video_views", "blue_reels_play_count"):
+                                    totals["views"] = max(totals["views"], val)
+                                elif name == "post_impressions" and totals["views"] == 0:
+                                    totals["views"] += val
+                        else:
+                            err_code = ((ins.json() or {}).get("error") or {}).get("code")
+                            if err_code in (10, 12, 190):
+                                break
+                    except Exception:
+                        pass
+
+        elif net == "instagram":
+            if remote.startswith("http"):
+                continue
+            ig_graph = (
+                GRAPH.replace("graph.facebook.com", "graph.instagram.com")
+                if tok.startswith("IG")
+                else GRAPH
+            )
+            try:
+                res = client.get(
+                    f"{ig_graph}/{remote}",
+                    params={"fields": "like_count,comments_count"},
+                    headers={"Authorization": "Bearer " + tok},
+                )
+                if res.status_code == 200:
+                    data = res.json() or {}
+                    totals["likes"] += int(data.get("like_count", 0))
+                    totals["comments"] += int(data.get("comments_count", 0))
+            except Exception:
+                pass
+            for metrics in ("reach,saved,shares,views", "reach,saved,plays,shares", "impressions,reach,saved"):
+                try:
+                    ins = client.get(
+                        f"{ig_graph}/{remote}/insights",
+                        params={"metric": metrics},
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    if ins.status_code == 200:
+                        for item in ins.json().get("data") or []:
+                            name = item.get("name")
+                            vals = item.get("values") or []
+                            val = int(vals[0].get("value", 0)) if vals and isinstance(vals[0].get("value"), (int, float)) else 0
+                            if name == "reach":
+                                totals["reach"] = max(totals["reach"], val)
+                            elif name == "saved":
+                                totals["saves"] = max(totals["saves"], val)
+                            elif name == "shares":
+                                totals["shares"] = max(totals["shares"], val)
+                            elif name in ("views", "plays", "impressions"):
+                                totals["views"] = max(totals["views"], val)
+                        break
+                except Exception:
+                    pass
+
+        elif net == "x":
+            if remote.startswith("http"):
+                continue
+            try:
+                ins = client.get(
+                    f"https://graph.threads.net/v1.0/{remote}/insights",
+                    params={"metric": "views,likes,replies,reposts,quotes"},
+                    headers={"Authorization": "Bearer " + tok},
+                )
+                if ins.status_code == 200:
+                    for item in ins.json().get("data") or []:
+                        name = item.get("name")
+                        vals = item.get("values") or []
+                        val = int(vals[0].get("value", 0)) if vals and isinstance(vals[0].get("value"), (int, float)) else 0
+                        if name == "views":
+                            totals["views"] += val
+                        elif name == "likes":
+                            totals["likes"] += val
+                        elif name == "replies":
+                            totals["comments"] += val
+                        elif name in ("reposts", "quotes"):
+                            totals["shares"] += val
+            except Exception:
+                pass
+
+        elif net == "linkedin":
+            try:
+                res = client.get(
+                    f"https://api.linkedin.com/rest/socialActions/{quote(remote, safe='')}",
+                    headers={
+                        "Authorization": "Bearer " + tok,
+                        "LinkedIn-Version": LI_VERSION,
+                        "X-Restli-Protocol-Version": "2.0.0",
+                    },
+                )
+                if res.status_code == 200:
+                    data = res.json() or {}
+                    totals["likes"] += int((data.get("likesSummary") or {}).get("totalLikes", 0))
+                    totals["comments"] += int((data.get("commentsSummary") or {}).get("totalFirstLevelComments", 0))
+            except Exception:
+                pass
+
+    return totals
+
+
 @router.get("/posts/{i}/stats")
 def post_stats(i: int, u=Depends(reader)):
     with db() as c:
@@ -315,31 +501,90 @@ def post_stats(i: int, u=Depends(reader)):
                WHERE d.post=? AND d.remote<>''""",
             (i,),
         ).fetchall()
-    totals = {"views": 0, "reach": 0, "saves": 0, "likes": 0, "comments": 0, "shares": 0}
+    import httpx
+
+    with httpx.Client(timeout=10) as client:
+        return _fetch_post_stats_rows(client, rows)
+
+
+@router.post("/posts/stats/batch")
+def post_stats_batch(b: dict, u=Depends(reader)):
+    raw_ids = b.get("post_ids") or []
+    post_ids = [int(x) for x in raw_ids if str(x).isdigit()][:40]
+    if not post_ids:
+        return {"stats": {}}
+    placeholders = ",".join("?" for _ in post_ids)
+    with db() as c:
+        rows = c.execute(
+            f"""SELECT d.post, d.remote, a.id, a.network, a.token, a.expires
+                FROM deliveries d
+                JOIN accounts a ON a.id = d.account
+                WHERE d.post IN ({placeholders}) AND d.remote<>''""",
+            tuple(post_ids),
+        ).fetchall()
+
+    by_post: dict[int, list] = {pid: [] for pid in post_ids}
+    yt_by_account: dict[int, list[tuple[int, str, dict]]] = {}
+    other_by_post: dict[int, list] = {}
+    for r in rows:
+        pid = int(r["post"])
+        by_post.setdefault(pid, []).append(r)
+        if r["network"] == "youtube":
+            yt_by_account.setdefault(int(r["id"]), []).append((pid, str(r["remote"]), dict(r)))
+        else:
+            other_by_post.setdefault(pid, []).append(r)
+
+    from concurrent.futures import ThreadPoolExecutor
     import httpx
     from app.social.oauth import bearer
 
-    with httpx.Client(timeout=10) as client:
-        for r in rows:
-            if r["network"] == "youtube" and r["remote"]:
-                try:
-                    tok = bearer(client, dict(r))
-                    res = client.get(
-                        "https://www.googleapis.com/youtube/v3/videos",
-                        params={"part": "statistics", "id": r["remote"]},
-                        headers={"Authorization": "Bearer " + tok},
-                    )
-                    if res.status_code == 200:
-                        items = res.json().get("items") or []
-                        if items:
-                            st = items[0].get("statistics") or {}
-                            totals["views"] += int(st.get("viewCount", 0))
-                            totals["likes"] += int(st.get("likeCount", 0))
-                            totals["comments"] += int(st.get("commentCount", 0))
-                            totals["saves"] += int(st.get("favoriteCount", 0))
-                except Exception:
-                    pass
-    return totals
+    out: dict[str, dict[str, int]] = {
+        str(pid): {"views": 0, "reach": 0, "saves": 0, "likes": 0, "comments": 0, "shares": 0}
+        for pid, prows in by_post.items()
+        if prows
+    }
+
+    # 1. Batch YouTube stats per account (up to 50 videos in one request)
+    with httpx.Client(timeout=5) as yt_client:
+        for _, items in yt_by_account.items():
+            try:
+                tok = bearer(yt_client, items[0][2])
+                vid_to_pids: dict[str, list[int]] = {}
+                for pid, vid, _ in items:
+                    vid_to_pids.setdefault(vid, []).append(pid)
+                ids_param = ",".join(vid_to_pids.keys())
+                res = yt_client.get(
+                    "https://www.googleapis.com/youtube/v3/videos",
+                    params={"part": "statistics", "id": ids_param},
+                    headers={"Authorization": "Bearer " + tok},
+                )
+                if res.status_code == 200:
+                    for v in res.json().get("items") or []:
+                        vid = v.get("id")
+                        st = v.get("statistics") or {}
+                        for pid in vid_to_pids.get(vid, []):
+                            entry = out[str(pid)]
+                            entry["views"] += int(st.get("viewCount", 0))
+                            entry["likes"] += int(st.get("likeCount", 0))
+                            entry["comments"] += int(st.get("commentCount", 0))
+                            entry["saves"] += int(st.get("favoriteCount", 0))
+            except Exception:
+                pass
+
+    # 2. Fetch non-YouTube stats concurrently
+    def _fetch_one(item):
+        pid, prows = item
+        with httpx.Client(timeout=4) as cl:
+            return pid, _fetch_post_stats_rows(cl, prows)
+
+    if other_by_post:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for pid, res_stats in pool.map(_fetch_one, other_by_post.items()):
+                entry = out[str(pid)]
+                for k in entry:
+                    entry[k] += res_stats.get(k, 0)
+
+    return {"stats": out}
 
 
 @router.post("/posts/{i}/resolve-urls")
