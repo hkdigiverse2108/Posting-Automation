@@ -182,8 +182,8 @@ def save_media_from_tmp(
             duration = 0
     with db(True) as c:
         c.execute(
-            "INSERT INTO media VALUES(?,?,?,?,?,?,?,?)",
-            (i, name, video, dest.stat().st_size, w, h, duration, now()),
+            "INSERT INTO media(id,name,video,size,width,height,duration,created,source_url) VALUES(?,?,?,?,?,?,?,?,?)",
+            (i, name, video, dest.stat().st_size, w, h, duration, now(), ""),
         )
         if company or account or title or kind:
             file_under(
