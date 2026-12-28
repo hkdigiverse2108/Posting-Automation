@@ -358,29 +358,56 @@ def _fetch_post_stats_rows(client, rows):
             fb_id = _extract_fb_id(remote)
             if not fb_id:
                 continue
+            ext_id = str(r["external"] or "").strip() if "external" in r.keys() else ""
+            candidates = [f"{ext_id}_{fb_id}", fb_id] if (ext_id and "_" not in fb_id) else [fb_id]
+            matched_fb_obj = ""
             skip_insights = False
-            try:
-                res = client.get(
-                    f"{GRAPH}/{fb_id}",
-                    params={"fields": "likes.summary(true),comments.summary(true),shares"},
-                    headers={"Authorization": "Bearer " + tok},
-                )
-                if res.status_code == 200:
-                    data = res.json() or {}
-                    totals["likes"] += int(((data.get("likes") or {}).get("summary") or {}).get("total_count", 0))
-                    totals["comments"] += int(((data.get("comments") or {}).get("summary") or {}).get("total_count", 0))
-                    totals["shares"] += int((data.get("shares") or {}).get("count", 0))
-                else:
-                    err_code = ((res.json() or {}).get("error") or {}).get("code")
-                    if err_code in (10, 12, 190):
-                        skip_insights = True
-            except Exception:
-                pass
+            for cid in candidates:
+                try:
+                    res = client.get(
+                        f"{GRAPH}/{cid}",
+                        params={"fields": "likes.summary(true),comments.summary(true),shares"},
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    if res.status_code == 200:
+                        data = res.json() or {}
+                        totals["likes"] += int(((data.get("likes") or {}).get("summary") or {}).get("total_count", 0))
+                        totals["comments"] += int(((data.get("comments") or {}).get("summary") or {}).get("total_count", 0))
+                        totals["shares"] += int((data.get("shares") or {}).get("count", 0))
+                        matched_fb_obj = cid
+                        break
+                    else:
+                        err_code = ((res.json() or {}).get("error") or {}).get("code")
+                        if err_code == 10:
+                            skip_insights = True
+                            break
+                except Exception:
+                    pass
+            if not matched_fb_obj and ext_id and not skip_insights:
+                try:
+                    vr = client.get(
+                        f"{GRAPH}/{ext_id}/video_reels",
+                        params={"fields": "id,permalink_url,views,likes.summary(true),comments.summary(true)", "limit": 25},
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    if vr.status_code == 200:
+                        for item in vr.json().get("data") or []:
+                            iid = str(item.get("id") or "")
+                            iperma = str(item.get("permalink_url") or "")
+                            if iid == fb_id or fb_id in iperma:
+                                totals["views"] += int(item.get("views", 0) or 0)
+                                totals["likes"] += int(((item.get("likes") or {}).get("summary") or {}).get("total_count", 0))
+                                totals["comments"] += int(((item.get("comments") or {}).get("summary") or {}).get("total_count", 0))
+                                matched_fb_obj = iid
+                                break
+                except Exception:
+                    pass
             if not skip_insights:
+                insight_id = matched_fb_obj or fb_id
                 for metrics in ("post_impressions_unique,post_impressions", "total_video_views", "blue_reels_play_count"):
                     try:
                         ins = client.get(
-                            f"{GRAPH}/{fb_id}/insights",
+                            f"{GRAPH}/{insight_id}/insights",
                             params={"metric": metrics},
                             headers={"Authorization": "Bearer " + tok},
                         )
@@ -403,16 +430,38 @@ def _fetch_post_stats_rows(client, rows):
                         pass
 
         elif net == "instagram":
-            if remote.startswith("http"):
-                continue
             ig_graph = (
                 GRAPH.replace("graph.facebook.com", "graph.instagram.com")
                 if tok.startswith("IG")
                 else GRAPH
             )
+            ig_id = ""
+            if remote.startswith("http"):
+                import re
+                m_sc = re.search(r"/(?:p|reel|tv)/([^/?#]+)", remote)
+                shortcode = m_sc.group(1) if m_sc else ""
+                ext_id = str(r["external"] or "").strip() if "external" in r.keys() else ""
+                if shortcode and ext_id:
+                    try:
+                        mlist = client.get(
+                            f"{ig_graph}/{ext_id}/media",
+                            params={"fields": "id,permalink", "limit": 50},
+                            headers={"Authorization": "Bearer " + tok},
+                        )
+                        if mlist.status_code == 200:
+                            for item in mlist.json().get("data") or []:
+                                if shortcode in str(item.get("permalink") or ""):
+                                    ig_id = str(item.get("id") or "")
+                                    break
+                    except Exception:
+                        pass
+            else:
+                ig_id = remote
+            if not ig_id:
+                continue
             try:
                 res = client.get(
-                    f"{ig_graph}/{remote}",
+                    f"{ig_graph}/{ig_id}",
                     params={"fields": "like_count,comments_count"},
                     headers={"Authorization": "Bearer " + tok},
                 )
@@ -425,7 +474,7 @@ def _fetch_post_stats_rows(client, rows):
             for metrics in ("reach,saved,shares,views", "reach,saved,plays,shares", "impressions,reach,saved"):
                 try:
                     ins = client.get(
-                        f"{ig_graph}/{remote}/insights",
+                        f"{ig_graph}/{ig_id}/insights",
                         params={"metric": metrics},
                         headers={"Authorization": "Bearer " + tok},
                     )
@@ -495,7 +544,7 @@ def _fetch_post_stats_rows(client, rows):
 def post_stats(i: int, u=Depends(reader)):
     with db() as c:
         rows = c.execute(
-            """SELECT d.remote, a.id, a.network, a.token, a.expires
+            """SELECT d.remote, a.id, a.network, a.token, a.expires, a.external
                FROM deliveries d
                JOIN accounts a ON a.id = d.account
                WHERE d.post=? AND d.remote<>''""",
@@ -516,7 +565,7 @@ def post_stats_batch(b: dict, u=Depends(reader)):
     placeholders = ",".join("?" for _ in post_ids)
     with db() as c:
         rows = c.execute(
-            f"""SELECT d.post, d.remote, a.id, a.network, a.token, a.expires
+            f"""SELECT d.post, d.remote, a.id, a.network, a.token, a.expires, a.external
                 FROM deliveries d
                 JOIN accounts a ON a.id = d.account
                 WHERE d.post IN ({placeholders}) AND d.remote<>''""",
