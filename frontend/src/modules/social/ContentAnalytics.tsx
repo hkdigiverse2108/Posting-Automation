@@ -644,8 +644,28 @@ export default function ContentAnalytics({
                         <MetricIcon size={13} />
                       </span>
                     </div>
-                    <div style={{ fontSize: "22px", fontWeight: 700 }}>
-                      {m.value.toLocaleString()}
+                    <div
+                      style={{
+                        fontSize: "22px",
+                        fontWeight: 700,
+                        minHeight: "28px",
+                        display: "flex",
+                        alignItems: "center",
+                      }}
+                    >
+                      {statsLoading && m.value === 0 ? (
+                        <span
+                          className="skeleton"
+                          style={{
+                            display: "inline-block",
+                            width: "42px",
+                            height: "22px",
+                            borderRadius: "6px",
+                          }}
+                        />
+                      ) : (
+                        m.value.toLocaleString()
+                      )}
                     </div>
                   </div>
                 );
