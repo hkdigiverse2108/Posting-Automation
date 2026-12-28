@@ -373,10 +373,17 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
             continue
 
         if net == "youtube":
+            yt_id = remote
+            if remote.startswith("http"):
+                import re
+                m_yt = re.search(r"(?:v=|/shorts/|youtu\.be/)([A-Za-z0-9_-]{11})", remote)
+                yt_id = m_yt.group(1) if m_yt else ""
+            if not yt_id:
+                continue
             try:
                 res = client.get(
                     "https://www.googleapis.com/youtube/v3/videos",
-                    params={"part": "statistics", "id": remote},
+                    params={"part": "statistics", "id": yt_id},
                     headers={"Authorization": "Bearer " + tok},
                 )
                 if res.status_code == 200:
@@ -546,11 +553,32 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
                     pass
 
         elif net == "x":
+            th_id = ""
             if remote.startswith("http"):
+                import re
+                m_th = re.search(r"/post/([^/?#]+)", remote)
+                shortcode = m_th.group(1) if m_th else ""
+                if shortcode:
+                    try:
+                        tlist = client.get(
+                            "https://graph.threads.net/v1.0/me/threads",
+                            params={"fields": "id,permalink", "limit": 50},
+                            headers={"Authorization": "Bearer " + tok},
+                        )
+                        if tlist.status_code == 200:
+                            for item in tlist.json().get("data") or []:
+                                if shortcode in str(item.get("permalink") or ""):
+                                    th_id = str(item.get("id") or "")
+                                    break
+                    except Exception:
+                        pass
+            else:
+                th_id = remote
+            if not th_id:
                 continue
             try:
                 ins = client.get(
-                    f"https://graph.threads.net/v1.0/{remote}/insights",
+                    f"https://graph.threads.net/v1.0/{th_id}/insights",
                     params={"metric": "views,likes,replies,reposts,quotes"},
                     headers={"Authorization": "Bearer " + tok},
                 )
@@ -558,7 +586,13 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
                     for item in ins.json().get("data") or []:
                         name = item.get("name")
                         vals = item.get("values") or []
-                        val = int(vals[0].get("value", 0)) if vals and isinstance(vals[0].get("value"), (int, float)) else 0
+                        tv = (item.get("total_value") or {}).get("value")
+                        if vals and isinstance(vals[0].get("value"), (int, float)):
+                            val = int(vals[0]["value"])
+                        elif isinstance(tv, (int, float)):
+                            val = int(tv)
+                        else:
+                            val = 0
                         if name == "views":
                             totals["views"] += val
                         elif name == "likes":
@@ -571,14 +605,22 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
                 pass
 
         elif net == "linkedin":
+            li_urn = remote
+            if remote.startswith("http"):
+                import re
+                m_li = re.search(r"(urn:li:[^/?#]+)", remote)
+                li_urn = m_li.group(1) if m_li else ""
+            if not li_urn:
+                continue
+            li_headers = {
+                "Authorization": "Bearer " + tok,
+                "LinkedIn-Version": LI_VERSION,
+                "X-Restli-Protocol-Version": "2.0.0",
+            }
             try:
                 res = client.get(
-                    f"https://api.linkedin.com/rest/socialActions/{quote(remote, safe='')}",
-                    headers={
-                        "Authorization": "Bearer " + tok,
-                        "LinkedIn-Version": LI_VERSION,
-                        "X-Restli-Protocol-Version": "2.0.0",
-                    },
+                    f"https://api.linkedin.com/rest/socialActions/{quote(li_urn, safe='')}",
+                    headers=li_headers,
                 )
                 if res.status_code == 200:
                     data = res.json() or {}
@@ -586,6 +628,28 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
                     totals["comments"] += int((data.get("commentsSummary") or {}).get("totalFirstLevelComments", 0))
             except Exception:
                 pass
+            ext_id = str(r["external"] or "").strip() if "external" in r.keys() else ""
+            if ext_id.startswith("urn:li:organization:"):
+                try:
+                    param_key = "ugcPosts[0]" if "ugcPost" in li_urn else "shares[0]"
+                    st_res = client.get(
+                        "https://api.linkedin.com/rest/organizationalEntityShareStatistics",
+                        params={"q": "organizationalEntity", "organizationalEntity": ext_id, param_key: li_urn},
+                        headers=li_headers,
+                    )
+                    if st_res.status_code == 200:
+                        elems = st_res.json().get("elements") or []
+                        if elems:
+                            tstats = elems[0].get("totalShareStatistics") or {}
+                            totals["views"] += int(tstats.get("impressionCount", 0))
+                            totals["reach"] += int(tstats.get("uniqueImpressionsCount", 0))
+                            totals["shares"] += int(tstats.get("shareCount", 0))
+                            if totals["likes"] == 0:
+                                totals["likes"] += int(tstats.get("likeCount", 0))
+                            if totals["comments"] == 0:
+                                totals["comments"] += int(tstats.get("commentCount", 0))
+                except Exception:
+                    pass
 
     return totals
 
