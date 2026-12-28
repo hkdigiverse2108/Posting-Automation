@@ -1463,10 +1463,10 @@ export default function Sidebar({
           </div>
         </div>
       )}
-            {brandSettingsModal && (
+      {brandSettingsModal && (
         <div
           className="overlay"
-          style={{ zIndex: 100 }}
+          style={{ zIndex: 9999 }}
           onClick={() => setBrandSettingsModal(null)}
         >
           <div
