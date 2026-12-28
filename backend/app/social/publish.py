@@ -58,13 +58,26 @@ def instagram(c, a, p, m, t):
     ][:3]
 
     def wait_container(cid: str):
-        poll(
-            lambda: check(
-                c.get(ig_graph + "/" + cid, headers=h, params={"fields": "status_code"})
-            ).json()["status_code"],
-            {"FINISHED"},
-            {"ERROR", "EXPIRED"},
-        )
+        for _ in range(60):
+            data = check(
+                c.get(
+                    ig_graph + "/" + cid,
+                    headers=h,
+                    params={"fields": "status_code,status"},
+                )
+            ).json()
+            state = data.get("status_code")
+            if state == "FINISHED":
+                return
+            if state in ("ERROR", "EXPIRED"):
+                detail = str(data.get("status") or "").strip()
+                raise ProviderError(
+                    f"Processing failed: {detail}"
+                    if detail
+                    else "Processing failed. Check the file format and duration."
+                )
+            time.sleep(5)
+        raise ProviderError("Processing timed out before publication. Check the provider.")
 
     if len(items) > 1 and p["kind"] != "story":
         child_ids = []
@@ -128,12 +141,15 @@ def facebook(c, a, p, m, t):
     root = GRAPH + "/" + a["external"] + "/"
 
     def post(edge, **data):
-        result = check(
-            c.post(root + edge, data=data, headers={"Authorization": "Bearer " + t})
-        ).json()
-        if result.get("success") is False or "error" in result:
-            raise ProviderError("Page rejected publication.")
-        return result
+        for attempt in range(2):
+            resp = c.post(root + edge, data=data, headers={"Authorization": "Bearer " + t})
+            if resp.status_code in (502, 503, 504) and attempt == 0:
+                time.sleep(2)
+                continue
+            result = check(resp).json()
+            if result.get("success") is False or "error" in result:
+                raise ProviderError("Page rejected publication.")
+            return result
 
     def with_permalink(remote_id):
         try:
