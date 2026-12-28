@@ -62,6 +62,15 @@ def claim():
             post_dict["media_items"] = [mrows[mid] for mid in ids_list if mid in mrows]
         else:
             post_dict["media_items"] = []
+        try:
+            s_map = json.loads(post_dict.get("settings") or "{}")
+            if not isinstance(s_map, dict):
+                s_map = {}
+        except Exception:
+            s_map = {}
+        post_dict["account_settings"] = (
+            s_map.get(str(account["id"])) or s_map.get(account["id"]) or {}
+        )
         return row["id"], dict(account), post_dict, dict(media) if media else None
 
 

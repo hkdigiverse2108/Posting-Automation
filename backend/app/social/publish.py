@@ -50,6 +50,12 @@ def instagram(c, a, p, m, t):
     root = ig_graph + "/" + a["external"]
     h = {"Authorization": "Bearer " + t}
     items = p.get("media_items") or ([m] if m else [])
+    s = p.get("account_settings") or {}
+    collabs = [
+        u.strip().lstrip("@")
+        for u in str(s.get("collaborators") or "").split(",")
+        if u.strip().lstrip("@")
+    ][:3]
 
     def wait_container(cid: str):
         poll(
@@ -73,16 +79,15 @@ def instagram(c, a, p, m, t):
             cid = check(c.post(root + "/media", headers=h, data=child_opts)).json()["id"]
             wait_container(cid)
             child_ids.append(cid)
+        carousel_opts = {
+            "media_type": "CAROUSEL",
+            "children": ",".join(child_ids),
+            "caption": p["caption"],
+        }
+        if collabs:
+            carousel_opts["collaborators"] = json.dumps(collabs)
         container = check(
-            c.post(
-                root + "/media",
-                headers=h,
-                data={
-                    "media_type": "CAROUSEL",
-                    "children": ",".join(child_ids),
-                    "caption": p["caption"],
-                },
-            )
+            c.post(root + "/media", headers=h, data=carousel_opts)
         ).json()["id"]
         wait_container(container)
     else:
@@ -92,8 +97,14 @@ def instagram(c, a, p, m, t):
             options["media_type"] = "STORIES"
         else:
             options["caption"] = p["caption"]
+            if collabs:
+                options["collaborators"] = json.dumps(collabs)
             if video:
                 options.update(media_type="REELS", share_to_feed="true")
+                if s.get("trialReel"):
+                    options["trial_params"] = json.dumps(
+                        {"graduation_strategy": "SS_PERFORMANCE"}
+                    )
                 if _decode_thumb(p):
                     options["cover_url"] = signed_post_thumbnail(p["id"])
         container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
@@ -152,7 +163,11 @@ def facebook(c, a, p, m, t):
             post("feed", message=p["caption"], **attached)["id"]
         )
     if not m:
-        return "published", with_permalink(post("feed", message=p["caption"])["id"])
+        feed_kw = {"message": p["caption"]}
+        emb = str((p.get("account_settings") or {}).get("embeddedUrl") or "").strip()
+        if emb.startswith("http"):
+            feed_kw["link"] = emb
+        return "published", with_permalink(post("feed", **feed_kw)["id"])
     if not m["video"]:
         if story:
             photo = post("photos", published="false", url=signed(m["id"]))["id"]
@@ -177,7 +192,11 @@ def facebook(c, a, p, m, t):
             logging.warning("Facebook thumbnail upload skipped for %s: %s", video_id, exc)
 
     if p["kind"] == "video":
-        vid = post("videos", file_url=signed(m["id"]), description=p["caption"])["id"]
+        vtitle = str((p.get("account_settings") or {}).get("videoTitle") or "").strip()
+        v_kw = {"file_url": signed(m["id"]), "description": p["caption"]}
+        if vtitle:
+            v_kw["title"] = vtitle
+        vid = post("videos", **v_kw)["id"]
         apply_fb_thumb(vid)
         return "submitted", with_permalink(vid)
     edge = "video_stories" if story else "video_reels"
@@ -224,10 +243,12 @@ def linkedin(c, a, p, m, t):
 
     # LinkedIn commentary uses reserved characters for rich-text markup.
     text = re.sub(r"([\\|{}@\[\]()<>#*_~])", r"\\\1", p["caption"])
+    s = p.get("account_settings") or {}
+    vis = s.get("visibility") if s.get("visibility") in ("PUBLIC", "CONNECTIONS") else "PUBLIC"
     payload = dict(
         author=owner,
         commentary=text,
-        visibility="PUBLIC",
+        visibility=vis,
         distribution=dict(
             feedDistribution="MAIN_FEED",
             targetEntities=[],
@@ -315,8 +336,21 @@ def linkedin(c, a, p, m, t):
 
 def youtube(c, a, p, m, t):
     h = {"Authorization": "Bearer " + t}
+    s = p.get("account_settings") or {}
+    yt_tags = [
+        tg.strip()
+        for tg in str(s.get("tags") or "").split(",")
+        if tg.strip()
+    ][:30]
+    snippet = dict(
+        title=p["title"],
+        description=p["caption"],
+        categoryId=str(s.get("categoryId") or "22"),
+    )
+    if yt_tags:
+        snippet["tags"] = yt_tags
     metadata = dict(
-        snippet=dict(title=p["title"], description=p["caption"], categoryId="22"),
+        snippet=snippet,
         status=dict(
             privacyStatus=p["privacy"], selfDeclaredMadeForKids=bool(p["kids"])
         ),
@@ -363,6 +397,9 @@ def x(c, a, p, m, t):
     root = f"{th_base}/{a['external']}"
     h = {"Authorization": "Bearer " + t}
     items = p.get("media_items") or ([m] if m else [])
+    s = p.get("account_settings") or {}
+    reply_ctrl = s.get("replyControl")
+    valid_reply = reply_ctrl in ("everyone", "accounts_you_follow", "mentioned_only")
 
     def wait_threads_container(cid: str):
         poll(
@@ -389,16 +426,15 @@ def x(c, a, p, m, t):
             cid = check(c.post(f"{root}/threads", headers=h, data=child_opts)).json()["id"]
             wait_threads_container(cid)
             child_ids.append(cid)
+        carousel_opts = {
+            "media_type": "CAROUSEL",
+            "children": ",".join(child_ids),
+            "text": p["caption"],
+        }
+        if valid_reply:
+            carousel_opts["reply_control"] = reply_ctrl
         container = check(
-            c.post(
-                f"{root}/threads",
-                headers=h,
-                data={
-                    "media_type": "CAROUSEL",
-                    "children": ",".join(child_ids),
-                    "text": p["caption"],
-                },
-            )
+            c.post(f"{root}/threads", headers=h, data=carousel_opts)
         ).json()["id"]
         wait_threads_container(container)
     elif len(items) == 1:
@@ -409,15 +445,16 @@ def x(c, a, p, m, t):
             "video_url" if is_vid else "image_url": signed(item["id"]),
             "text": p["caption"],
         }
+        if valid_reply:
+            opts["reply_control"] = reply_ctrl
         container = check(c.post(f"{root}/threads", headers=h, data=opts)).json()["id"]
         wait_threads_container(container)
     else:
+        t_opts = {"media_type": "TEXT", "text": p["caption"]}
+        if valid_reply:
+            t_opts["reply_control"] = reply_ctrl
         container = check(
-            c.post(
-                f"{root}/threads",
-                headers=h,
-                data={"media_type": "TEXT", "text": p["caption"]},
-            )
+            c.post(f"{root}/threads", headers=h, data=t_opts)
         ).json()["id"]
 
     remote = check(

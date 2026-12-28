@@ -33,6 +33,7 @@ class Post(BaseModel):
     kids: bool = False
     thumbnail: str = ""
     media_ids: list[str] = []
+    settings: dict[int, dict] = Field(default_factory=dict)
     hrms_content_id: str = ""
     action: Literal["draft", "schedule", "now"]
     revision: int = 0
@@ -176,17 +177,17 @@ def save(b, u, i=None):
         for (when, caption), destinations in sorted(
             batches.items(), key=lambda item: item[0][0]
         ):
-            data = (b.title.strip(), caption, b.kind, b.media, when, b.privacy, b.kids, b.thumbnail, json.dumps(b.media_ids))
+            data = (b.title.strip(), caption, b.kind, b.media, when, b.privacy, b.kids, b.thumbnail, json.dumps(b.media_ids), json.dumps(b.settings))
             if i is not None and not ids:
                 post_id = i
                 c.execute(
-                    "UPDATE posts SET title=?,caption=?,kind=?,media=?,due=?,privacy=?,kids=?,thumbnail=?,media_ids=?,revision=revision+1 WHERE id=?",
+                    "UPDATE posts SET title=?,caption=?,kind=?,media=?,due=?,privacy=?,kids=?,thumbnail=?,media_ids=?,settings=?,revision=revision+1 WHERE id=?",
                     (*data, i),
                 )
                 c.execute("DELETE FROM deliveries WHERE post=?", (i,))
             else:
                 post_id = c.execute(
-                    "INSERT INTO posts(title,caption,kind,media,due,privacy,kids,thumbnail,media_ids,owner,hrms_content_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO posts(title,caption,kind,media,due,privacy,kids,thumbnail,media_ids,settings,owner,hrms_content_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                     (*data, u["id"], b.hrms_content_id),
                 ).lastrowid
             ids.append(post_id)

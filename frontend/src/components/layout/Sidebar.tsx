@@ -11,6 +11,8 @@ import {
   LogOut,
   Layers3,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Plus,
   Search,
   X,
@@ -25,11 +27,12 @@ import {
   PlusCircle,
   FolderInput,
   Trash2,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { Brand, Net, useHub } from "../../modules/social/ui";
 import { Select } from "../../modules/social/DateTimePicker";
-import type { Scope, Account } from "../../types";
+import type { Scope, Account, BrandSettings } from "../../types";
 export const pages = {
   calendar: "Calendar",
   media: "Media library",
@@ -66,6 +69,7 @@ export default function Sidebar({
   const { w, manage, owner, reload, notify } = useHub();
   const dragging = useRef<Account>();
   const [over, hover] = useState(0);
+  const [channelsOpen, setChannelsOpen] = useState(true);
   const [menuId, setMenuId] = useState<number | null>(null);
   useEffect(() => {
     if (menuId === null) return;
@@ -82,6 +86,11 @@ export default function Sidebar({
   const [renameFolderModal, setRenameFolderModal] = useState<{
     id: number;
     name: string;
+  } | null>(null);
+  const [brandSettingsModal, setBrandSettingsModal] = useState<{
+    id: number;
+    name: string;
+    settings: BrandSettings;
   } | null>(null);
   const [sidebarConfirm, setSidebarConfirm] = useState<{
     title: string;
@@ -151,72 +160,182 @@ export default function Sidebar({
   const query = search.trim().toLowerCase();
   return (
     <aside>
-      <div className="bar">
-        <Brand />
-        <button className="icon mobile" aria-label="Close menu" onClick={close}>
-          <X />
-        </button>
-      </div>
-      <nav>
-        {allowed.map((k) => {
-          const Icon = icons[k as keyof typeof icons];
-          return (
-            <button
-              className={"nav " + (k === page ? "on" : "")}
-              key={k}
-              onClick={() => change(k)}
-            >
-              <Icon />
-              {pages[k as keyof typeof pages]}
-            </button>
-          );
-        })}
-      </nav>
-      {allowed.includes("calendar") && (
-        <>
-          <div className="bar kicker">
-            Accounts{" "}
-            {owner && (
-              <span style={{ display: "inline-flex", gap: "4px", alignItems: "center" }}>
-                <button
-                  className="icon"
-                  title="New folder"
-                  aria-label="New folder"
-                  onClick={() => {
-                    setFolderName("");
-                    setFolderModal(true);
-                  }}
-                >
-                  <FolderPlus />
-                </button>
-                <button
-                  className="icon"
-                  title="Manage accounts"
-                  aria-label="Manage accounts"
-                  onClick={() =>
-                    manage(
-                      w.accounts.find((a) => a.id === scope.account)?.company ||
-                        scope.company,
-                    )
-                  }
-                >
-                  <Settings2 />
-                </button>
-              </span>
-            )}
+      <div className="nav-rail">
+        <div className="bar" style={{ justifyContent: "center", width: "100%" }}>
+          <Brand />
+          <button className="icon mobile" aria-label="Close menu" onClick={close}>
+            <X />
+          </button>
+        </div>
+        <nav>
+          {allowed.map((k) => {
+            const Icon = icons[k as keyof typeof icons];
+            return (
+              <button
+                className={"nav " + (k === page ? "on" : "")}
+                key={k}
+                onClick={() => change(k)}
+              >
+                <Icon />
+                <span>{pages[k as keyof typeof pages]}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="identity">
+          <div
+            role={owner || user?.modules.includes("profile") ? "button" : undefined}
+            tabIndex={owner || user?.modules.includes("profile") ? 0 : undefined}
+            title={
+              (user?.name || "") +
+              (owner || user?.modules.includes("profile")
+                ? " · My Profile & Password"
+                : "")
+            }
+            style={{
+              cursor:
+                owner || user?.modules.includes("profile") ? "pointer" : "default",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: "4px",
+            }}
+            onClick={() => {
+              if (!owner && !user?.modules.includes("profile")) return;
+              change("profile");
+              close();
+            }}
+            onKeyDown={(e) => {
+              if (!owner && !user?.modules.includes("profile")) return;
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                change("profile");
+                close();
+              }
+            }}
+          >
+            <span className="avatar" style={{ overflow: "hidden" }}>
+              {(user as { avatar?: string } | null)?.avatar ? (
+                <img
+                  src={(user as { avatar?: string }).avatar}
+                  alt=""
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                />
+              ) : (
+                user?.name[0]
+              )}
+            </span>
           </div>
-          {w.accounts.length > 3 && (
-            <div className="search compact">
-              <Search />
-              <input
-                aria-label="Find accounts"
-                placeholder="Find accounts"
-                value={search}
-                onChange={(e) => set(e.target.value)}
-              />
-            </div>
-          )}
-          <div className="companies">
+          <button
+            className="icon"
+            title="Sign out"
+            aria-label="Sign out"
+            onClick={() =>
+              setSidebarConfirm({
+                title: "Sign out",
+                message: "Are you sure you want to log out?",
+                confirmLabel: "Log out",
+                danger: true,
+                onConfirm: () => {
+                  setSidebarConfirm(null);
+                  logout();
+                },
+              })
+            }
+          >
+            <LogOut size={16} />
+          </button>
+        </div>
+      </div>
+      {allowed.includes("calendar") && (
+        <div className={"channels-pane " + (channelsOpen ? "" : "collapsed")}>
+          {!channelsOpen ? (
+            <button
+              type="button"
+              className="icon"
+              title="Expand Channels"
+              aria-label="Expand Channels"
+              onClick={() => setChannelsOpen(true)}
+            >
+              <ChevronRight size={18} />
+            </button>
+          ) : (
+            <>
+              <div className="bar" style={{ marginBottom: "10px", padding: "0 2px" }}>
+                <b style={{ fontSize: "16px", letterSpacing: "-0.02em" }}>Channels</b>
+                <span style={{ display: "inline-flex", gap: "4px", alignItems: "center" }}>
+                  {owner && (
+                    <>
+                      <button
+                        className="icon"
+                        title="New folder"
+                        aria-label="New folder"
+                        onClick={() => {
+                          setFolderName("");
+                          setFolderModal(true);
+                        }}
+                      >
+                        <FolderPlus size={16} />
+                      </button>
+                      <button
+                        className="icon"
+                        title="Manage accounts"
+                        aria-label="Manage accounts"
+                        onClick={() =>
+                          manage(
+                            w.accounts.find((a) => a.id === scope.account)?.company ||
+                              scope.company,
+                          )
+                        }
+                      >
+                        <Settings2 size={16} />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="icon"
+                    title="Collapse Channels"
+                    aria-label="Collapse Channels"
+                    onClick={() => setChannelsOpen(false)}
+                  >
+                    <ChevronLeft size={16} />
+                  </button>
+                </span>
+              </div>
+              {owner && (
+                <div className="row" style={{ gap: "8px", marginBottom: "10px" }}>
+                  <button
+                    className="outline grow"
+                    style={{ padding: "8px 10px", fontSize: "13px" }}
+                    onClick={() => manage(0)}
+                  >
+                    <Plus size={15} />
+                    Add Channel
+                  </button>
+                  <button
+                    className="outline"
+                    style={{ padding: "8px 10px" }}
+                    title="Generate connection URI for another browser"
+                    aria-label="Generate connection URI for another browser"
+                    onClick={() => manage(0, true)}
+                  >
+                    <Link2 size={15} />
+                  </button>
+                </div>
+              )}
+              {w.accounts.length > 3 && (
+                <div className="search compact" style={{ marginBottom: "8px" }}>
+                  <Search />
+                  <input
+                    aria-label="Find accounts"
+                    placeholder="Find accounts"
+                    value={search}
+                    onChange={(e) => set(e.target.value)}
+                  />
+                </div>
+              )}
+              <div className="companies">
             <button
               className={
                 "all " + (!scope.company && !scope.account ? "picked" : "")
@@ -490,6 +609,20 @@ export default function Sidebar({
                       <>
                         <button
                           className="icon"
+                          title="Brand default settings"
+                          aria-label={"Settings for " + g.name}
+                          onClick={() =>
+                            setBrandSettingsModal({
+                              id: g.id,
+                              name: g.name,
+                              settings: { ...(g.settings || {}) },
+                            })
+                          }
+                        >
+                          <SlidersHorizontal size={14} />
+                        </button>
+                        <button
+                          className="icon"
                           title="Rename folder"
                           aria-label={"Rename " + g.name}
                           onClick={() =>
@@ -751,89 +884,10 @@ export default function Sidebar({
               );
             })}
           </div>
-          {owner && (
-            <div className="row" style={{ gap: "8px" }}>
-              <button
-                className="outline addacc grow"
-                onClick={() => manage(0)}
-              >
-                <Plus />
-                Add Channel
-              </button>
-              <button
-                className="outline"
-                title="Generate connection URI for another browser"
-                aria-label="Generate connection URI for another browser"
-                onClick={() => manage(0, true)}
-              >
-                <Link2 />
-              </button>
-            </div>
+            </>
           )}
-        </>
-      )}
-      <div className="identity inline">
-        <div
-          className="grow truncate"
-          role={owner || user?.modules.includes("profile") ? "button" : undefined}
-          tabIndex={owner || user?.modules.includes("profile") ? 0 : undefined}
-          title={owner || user?.modules.includes("profile") ? "My Profile & Password" : undefined}
-          style={{
-            cursor: owner || user?.modules.includes("profile") ? "pointer" : "default",
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
-          }}
-          onClick={() => {
-            if (!owner && !user?.modules.includes("profile")) return;
-            change("profile");
-            close();
-          }}
-          onKeyDown={(e) => {
-            if (!owner && !user?.modules.includes("profile")) return;
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              change("profile");
-              close();
-            }
-          }}
-        >
-          <span className="avatar" style={{ overflow: "hidden" }}>
-            {(user as { avatar?: string } | null)?.avatar ? (
-              <img
-                src={(user as { avatar?: string }).avatar}
-                alt=""
-                style={{ width: "100%", height: "100%", objectFit: "cover" }}
-              />
-            ) : (
-              user?.name[0]
-            )}
-          </span>
-          <div className="grow truncate">
-            <b>{user?.name}</b>
-            <small>{owner ? "Administrator" : "Sub-admin"}</small>
-          </div>
         </div>
-        <button
-          className="icon"
-          title="Sign out"
-          aria-label="Sign out"
-          onClick={() =>
-            setSidebarConfirm({
-              title: "Sign out",
-              message: "Are you sure you want to log out?",
-              confirmLabel: "Log out",
-              danger: true,
-              onConfirm: () => {
-                setSidebarConfirm(null);
-                logout();
-              },
-            })
-          }
-        >
-          <LogOut />
-        </button>
-      </div>
+      )}
       {(profileModal || folderModal || renameFolderModal || moveModal || renameModal || groupModal || deleteModal) &&
         createPortal(
           <>
@@ -1364,7 +1418,157 @@ export default function Sidebar({
           </div>
         </div>
       )}
-            {renameFolderModal && (
+            {brandSettingsModal && (
+        <div
+          className="overlay"
+          style={{ zIndex: 100 }}
+          onClick={() => setBrandSettingsModal(null)}
+        >
+          <div
+            className="card"
+            style={{ width: "440px", maxWidth: "92vw", padding: "20px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bar" style={{ marginBottom: "14px" }}>
+              <h3 style={{ margin: 0 }}>{brandSettingsModal.name} · Default Settings</h3>
+              <button className="icon" onClick={() => setBrandSettingsModal(null)}>
+                <X />
+              </button>
+            </div>
+            <form
+              className="stack"
+              style={{ gap: "12px" }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  await api(
+                    `/companies/${brandSettingsModal.id}/settings`,
+                    "PUT",
+                    brandSettingsModal.settings,
+                  );
+                  setBrandSettingsModal(null);
+                  reload();
+                  notify("Brand default settings saved");
+                } catch (err) {
+                  notify((err as Error).message);
+                }
+              }}
+            >
+              <label>
+                Instagram Default Collaborators (max 3, comma-separated)
+                <input
+                  placeholder="@user1, @user2"
+                  value={brandSettingsModal.settings.ig_collaborators || ""}
+                  onChange={(e) =>
+                    setBrandSettingsModal({
+                      ...brandSettingsModal,
+                      settings: {
+                        ...brandSettingsModal.settings,
+                        ig_collaborators: e.target.value,
+                      },
+                    })
+                  }
+                />
+                <small style={{ opacity: 0.7 }}>
+                  Automatically tagged on every new Instagram Reel &amp; Post for this brand.
+                </small>
+              </label>
+              <label>
+                YouTube Default Tags (comma-separated)
+                <input
+                  placeholder="brand, product, shorts"
+                  value={brandSettingsModal.settings.yt_tags || ""}
+                  onChange={(e) =>
+                    setBrandSettingsModal({
+                      ...brandSettingsModal,
+                      settings: {
+                        ...brandSettingsModal.settings,
+                        yt_tags: e.target.value,
+                      },
+                    })
+                  }
+                />
+              </label>
+              <label>
+                YouTube Default Category
+                <Select
+                  value={brandSettingsModal.settings.yt_category || "22"}
+                  onChange={(v) =>
+                    setBrandSettingsModal({
+                      ...brandSettingsModal,
+                      settings: {
+                        ...brandSettingsModal.settings,
+                        yt_category: v,
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "22", label: "People & Blogs" },
+                    { value: "24", label: "Entertainment" },
+                    { value: "26", label: "Howto & Style" },
+                    { value: "27", label: "Education" },
+                    { value: "28", label: "Science & Technology" },
+                    { value: "10", label: "Music" },
+                    { value: "1", label: "Film & Animation" },
+                  ]}
+                />
+              </label>
+              <label>
+                Threads Default Who Can Reply
+                <Select
+                  value={brandSettingsModal.settings.th_reply_control || "everyone"}
+                  onChange={(v) =>
+                    setBrandSettingsModal({
+                      ...brandSettingsModal,
+                      settings: {
+                        ...brandSettingsModal.settings,
+                        th_reply_control: v as "everyone" | "accounts_you_follow" | "mentioned_only",
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "everyone", label: "Everyone" },
+                    { value: "accounts_you_follow", label: "Accounts you follow" },
+                    { value: "mentioned_only", label: "Mentioned only" },
+                  ]}
+                />
+              </label>
+              <label>
+                LinkedIn Default Visibility
+                <Select
+                  value={brandSettingsModal.settings.li_visibility || "PUBLIC"}
+                  onChange={(v) =>
+                    setBrandSettingsModal({
+                      ...brandSettingsModal,
+                      settings: {
+                        ...brandSettingsModal.settings,
+                        li_visibility: v as "PUBLIC" | "CONNECTIONS",
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "PUBLIC", label: "Public (Anyone)" },
+                    { value: "CONNECTIONS", label: "Connections only" },
+                  ]}
+                />
+              </label>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "4px" }}>
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => setBrandSettingsModal(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="dark">
+                  Save defaults
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {renameFolderModal && (
               <div
                 className="overlay"
                 style={{ zIndex: 9999 }}

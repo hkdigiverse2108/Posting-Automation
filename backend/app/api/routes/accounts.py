@@ -84,8 +84,20 @@ def workspace(u=Depends(reader)):
         threading.Thread(
             target=_backfill_missing_avatars, args=(missing,), daemon=True
         ).start()
+    import json
+
+    raw_companies = q("SELECT id,name,COALESCE(settings,'{}') as settings FROM companies WHERE id>0 ORDER BY name")[0]
+    companies = []
+    for comp in raw_companies:
+        try:
+            parsed_s = json.loads(comp.get("settings") or "{}")
+            if not isinstance(parsed_s, dict):
+                parsed_s = {}
+        except Exception:
+            parsed_s = {}
+        companies.append({"id": comp["id"], "name": comp["name"], "settings": parsed_s})
     data = dict(
-        companies=q("SELECT * FROM companies WHERE id>0 ORDER BY name")[0],
+        companies=companies,
         accounts=accounts,
         ready=[n for n in NETWORKS if all(keys(n))],
         live=LIVE,
@@ -118,6 +130,25 @@ def rename(i: int, b: Name, u=Depends(admin)):
         raise HTTPException(409, "Company missing or duplicate name")
     cache_del("workspace")
     async_sync_mongo()
+
+
+@router.put("/companies/{i}/settings")
+def update_company_settings(i: int, b: dict, u=Depends(admin)):
+    import json
+
+    if i <= 0:
+        raise HTTPException(400, "Invalid folder.")
+    clean = {k: v for k, v in (b or {}).items() if isinstance(k, str)}
+    rows = q(
+        "UPDATE companies SET settings=? WHERE id=? RETURNING id",
+        json.dumps(clean),
+        i,
+    )[0]
+    if not rows:
+        raise HTTPException(404, "Company not found.")
+    cache_del("workspace")
+    async_sync_mongo()
+    return {"settings": clean}
 
 
 @router.delete("/companies/{i}")

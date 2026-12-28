@@ -65,7 +65,15 @@ export default function Composer({
   const [custom, setCustom] = useState<Settings>({});
   const [accountSettings, setAccountSettings] = useState<
     Record<number, Record<string, string | boolean>>
-  >({});
+  >(() => {
+    const raw = (p as { settings?: Record<string, Record<string, string | boolean>> } | undefined)?.settings;
+    if (!raw || typeof raw !== "object") return {};
+    const out: Record<number, Record<string, string | boolean>> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && typeof v === "object") out[Number(k)] = v;
+    }
+    return out;
+  });
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -229,6 +237,37 @@ export default function Composer({
       setThumbModal(false);
     }
   };
+  useEffect(() => {
+    if (!ids.length) return;
+    setAccountSettings((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const accId of ids) {
+        if (next[accId]) continue;
+        const acc = w.accounts.find((a) => a.id === accId);
+        if (!acc) continue;
+        const comp = w.companies.find((c) => c.id === acc.company);
+        const bs = comp?.settings;
+        if (!bs) continue;
+        const initAcc: Record<string, string | boolean> = {};
+        if (acc.network === "instagram" && bs.ig_collaborators) {
+          initAcc.collaborators = bs.ig_collaborators;
+        } else if (acc.network === "youtube") {
+          if (bs.yt_tags) initAcc.tags = bs.yt_tags;
+          if (bs.yt_category) initAcc.categoryId = bs.yt_category;
+        } else if (acc.network === "x" && bs.th_reply_control) {
+          initAcc.replyControl = bs.th_reply_control;
+        } else if (acc.network === "linkedin" && bs.li_visibility) {
+          initAcc.visibility = bs.li_visibility;
+        }
+        if (Object.keys(initAcc).length > 0) {
+          next[accId] = initAcc;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [ids, w.accounts, w.companies]);
   const { run, error, err, busy } = useJob();
   const accounts = w.accounts.filter((a) => ids.includes(a.id));
   const allCustomCaptions =
@@ -333,6 +372,7 @@ export default function Composer({
           kids,
           thumbnail,
           media_ids: media ? [media.id, ...extraMedia.map((x) => x.id)] : [],
+          settings: accountSettings,
           hrms_content_id: entry.hrms_content_id || "",
           action,
           due,
@@ -1693,6 +1733,92 @@ export default function Composer({
               )}
             </div>
           </label>
+          {(() => {
+            const activeDefaults = accounts
+              .map((acc) => {
+                const s = accountSettings[acc.id] || {};
+                const collabs = String(s.collaborators || "")
+                  .split(",")
+                  .map((x) => x.trim().replace(/^@+/, ""))
+                  .filter(Boolean)
+                  .slice(0, 3);
+                const tags = String(s.tags || "").trim();
+                const replyCtrl = String(s.replyControl || "");
+                const vis = String(s.visibility || "");
+                const hasAny =
+                  collabs.length > 0 ||
+                  Boolean(tags) ||
+                  (replyCtrl && replyCtrl !== "everyone") ||
+                  (vis && vis !== "PUBLIC");
+                return hasAny ? { acc, collabs, tags, replyCtrl, vis } : null;
+              })
+              .filter(Boolean) as Array<{
+              acc: (typeof accounts)[number];
+              collabs: string[];
+              tags: string;
+              replyCtrl: string;
+              vis: string;
+            }>;
+            if (!activeDefaults.length) return null;
+            return (
+              <div
+                className="stack"
+                style={{
+                  gap: "8px",
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  border: "1px solid var(--line, #e7e2d8)",
+                  background: "var(--soft, #f8f6f2)",
+                }}
+              >
+                <b style={{ fontSize: "12.5px" }}>Active Collaborators &amp; Brand Tags</b>
+                {activeDefaults.map(({ acc, collabs, tags, replyCtrl, vis }) => (
+                  <div key={acc.id} className="stack" style={{ gap: "4px" }}>
+                    <div className="inline" style={{ gap: "6px" }}>
+                      <Net n={acc.network} />
+                      <span style={{ fontSize: "12.5px", fontWeight: 600 }}>{acc.name}</span>
+                    </div>
+                    {collabs.length > 0 && (
+                      <div className="row" style={{ gap: "6px", flexWrap: "wrap" }}>
+                        {collabs.map((c) => (
+                          <span
+                            key={c}
+                            className="chip on"
+                            style={{ fontSize: "11.5px", padding: "2px 8px", display: "inline-flex", alignItems: "center", gap: "5px" }}
+                          >
+                            @{c}
+                            <button
+                              type="button"
+                              aria-label={`Remove @${c}`}
+                              onClick={() =>
+                                setAccSetting(
+                                  acc.id,
+                                  "collaborators",
+                                  collabs.filter((x) => x !== c).join(", "),
+                                )
+                              }
+                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: 0, fontWeight: 700 }}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {tags && (
+                      <small style={{ opacity: 0.8 }}>YouTube tags: {tags}</small>
+                    )}
+                    {replyCtrl && replyCtrl !== "everyone" && (
+                      <small style={{ opacity: 0.8 }}>Threads replies: {replyCtrl}</small>
+                    )}
+                    {vis && vis !== "PUBLIC" && (
+                      <small style={{ opacity: 0.8 }}>LinkedIn visibility: {vis}</small>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
           {ids.length > 0 && (
             <div
               className="card"
@@ -1814,20 +1940,78 @@ export default function Composer({
                             </label>
                           </>
                         )}
+                        {acc.network === "youtube" && (
+                          <>
+                            <label>
+                              YouTube Tags (comma-separated)
+                              <input
+                                placeholder="brand, product, shorts"
+                                value={(s.tags as string) || ""}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "tags", e.target.value)
+                                }
+                              />
+                            </label>
+                            <label>
+                              YouTube Category
+                              <select
+                                value={(s.categoryId as string) || "22"}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "categoryId", e.target.value)
+                                }
+                              >
+                                <option value="22">People &amp; Blogs</option>
+                                <option value="24">Entertainment</option>
+                                <option value="26">Howto &amp; Style</option>
+                                <option value="27">Education</option>
+                                <option value="28">Science &amp; Technology</option>
+                                <option value="10">Music</option>
+                                <option value="1">Film &amp; Animation</option>
+                              </select>
+                            </label>
+                          </>
+                        )}
                         {acc.network === "x" && (
-                          <label>
-                            Thread finisher
-                            <input
-                              placeholder="Optional closing reply for thread..."
-                              value={(s.finisher as string) || ""}
-                              onChange={(e) =>
-                                setAccSetting(acc.id, "finisher", e.target.value)
-                              }
-                            />
-                          </label>
+                          <>
+                            <label>
+                              Who can reply (Threads)
+                              <select
+                                value={(s.replyControl as string) || "everyone"}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "replyControl", e.target.value)
+                                }
+                              >
+                                <option value="everyone">Everyone</option>
+                                <option value="accounts_you_follow">Accounts you follow</option>
+                                <option value="mentioned_only">Mentioned only</option>
+                              </select>
+                            </label>
+                            <label>
+                              Thread finisher
+                              <input
+                                placeholder="Optional closing reply for thread..."
+                                value={(s.finisher as string) || ""}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "finisher", e.target.value)
+                                }
+                              />
+                            </label>
+                          </>
                         )}
                         {acc.network === "linkedin" && (
                           <div className="stack" style={{ gap: "10px" }}>
+                            <label>
+                              Visibility
+                              <select
+                                value={(s.visibility as string) || "PUBLIC"}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "visibility", e.target.value)
+                                }
+                              >
+                                <option value="PUBLIC">Public (Anyone)</option>
+                                <option value="CONNECTIONS">Connections only</option>
+                              </select>
+                            </label>
                             <label className="inline" style={{ gap: "8px", cursor: "pointer" }}>
                               <input
                                 type="checkbox"
@@ -2254,7 +2438,93 @@ export default function Composer({
             <div className="bar">
               <small>{ids.length} selected</small>
               <div className="row" style={{ gap: "8px" }}>
-                {ids.length > 0 && (
+                {(() => {
+            const activeDefaults = accounts
+              .map((acc) => {
+                const s = accountSettings[acc.id] || {};
+                const collabs = String(s.collaborators || "")
+                  .split(",")
+                  .map((x) => x.trim().replace(/^@+/, ""))
+                  .filter(Boolean)
+                  .slice(0, 3);
+                const tags = String(s.tags || "").trim();
+                const replyCtrl = String(s.replyControl || "");
+                const vis = String(s.visibility || "");
+                const hasAny =
+                  collabs.length > 0 ||
+                  Boolean(tags) ||
+                  (replyCtrl && replyCtrl !== "everyone") ||
+                  (vis && vis !== "PUBLIC");
+                return hasAny ? { acc, collabs, tags, replyCtrl, vis } : null;
+              })
+              .filter(Boolean) as Array<{
+              acc: (typeof accounts)[number];
+              collabs: string[];
+              tags: string;
+              replyCtrl: string;
+              vis: string;
+            }>;
+            if (!activeDefaults.length) return null;
+            return (
+              <div
+                className="stack"
+                style={{
+                  gap: "8px",
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  border: "1px solid var(--line, #e7e2d8)",
+                  background: "var(--soft, #f8f6f2)",
+                }}
+              >
+                <b style={{ fontSize: "12.5px" }}>Active Collaborators &amp; Brand Tags</b>
+                {activeDefaults.map(({ acc, collabs, tags, replyCtrl, vis }) => (
+                  <div key={acc.id} className="stack" style={{ gap: "4px" }}>
+                    <div className="inline" style={{ gap: "6px" }}>
+                      <Net n={acc.network} />
+                      <span style={{ fontSize: "12.5px", fontWeight: 600 }}>{acc.name}</span>
+                    </div>
+                    {collabs.length > 0 && (
+                      <div className="row" style={{ gap: "6px", flexWrap: "wrap" }}>
+                        {collabs.map((c) => (
+                          <span
+                            key={c}
+                            className="chip on"
+                            style={{ fontSize: "11.5px", padding: "2px 8px", display: "inline-flex", alignItems: "center", gap: "5px" }}
+                          >
+                            @{c}
+                            <button
+                              type="button"
+                              aria-label={`Remove @${c}`}
+                              onClick={() =>
+                                setAccSetting(
+                                  acc.id,
+                                  "collaborators",
+                                  collabs.filter((x) => x !== c).join(", "),
+                                )
+                              }
+                              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: 0, fontWeight: 700 }}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {tags && (
+                      <small style={{ opacity: 0.8 }}>YouTube tags: {tags}</small>
+                    )}
+                    {replyCtrl && replyCtrl !== "everyone" && (
+                      <small style={{ opacity: 0.8 }}>Threads replies: {replyCtrl}</small>
+                    )}
+                    {vis && vis !== "PUBLIC" && (
+                      <small style={{ opacity: 0.8 }}>LinkedIn visibility: {vis}</small>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+          {ids.length > 0 && (
                   <button
                     type="button"
                     className="outline"

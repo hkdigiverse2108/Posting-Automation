@@ -16,9 +16,17 @@ export interface Task {
 }
 export type Network = "instagram" | "facebook" | "linkedin" | "youtube" | "x";
 export type Kind = "image" | "reel" | "story" | "video" | "text";
+export interface BrandSettings {
+  ig_collaborators?: string;
+  yt_tags?: string;
+  yt_category?: string;
+  th_reply_control?: "everyone" | "accounts_you_follow" | "mentioned_only";
+  li_visibility?: "PUBLIC" | "CONNECTIONS";
+}
 export interface Company {
   id: number;
   name: string;
+  settings?: BrandSettings;
 }
 export interface Account extends Company {
   network: Network;
@@ -63,6 +71,7 @@ export interface Post extends Omit<Asset, "id" | "name"> {
   privacy: string;
   kids: number;
   revision: number;
+  settings?: Record<string, Record<string, unknown>>;
   deliveries: Delivery[];
 }
 export type Scope = { company: number; account: number };

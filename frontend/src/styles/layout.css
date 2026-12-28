@@ -1,18 +1,111 @@
 .shell {
   display: grid;
-  grid-template-columns: 238px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   min-height: 100vh;
 }
 aside {
   background: #f8f6f0;
   border-right: 1px solid #dfdbd1;
   display: flex;
-  flex-direction: column;
-  padding: 26px 16px 15px;
+  flex-direction: row;
+  padding: 0;
   height: 100dvh;
   position: sticky;
   top: 0;
-  overflow: auto;
+  overflow: hidden;
+}
+.nav-rail {
+  width: 84px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 8px 14px;
+  border-right: 1px solid #dfdbd1;
+  background: #f3efe6;
+  height: 100dvh;
+  overflow-y: auto;
+}
+.nav-rail .brand {
+  margin-left: 0;
+  font-size: 0;
+  gap: 0;
+  margin-bottom: 10px;
+}
+.nav-rail nav {
+  width: 100%;
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  padding-bottom: 12px;
+  border-bottom: none;
+}
+.nav-rail .nav {
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 9px 4px;
+  font-size: 11px;
+  gap: 4px;
+  border-radius: 12px;
+  text-align: center;
+}
+.nav-rail .nav.on {
+  background: #fffdf9;
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(28, 25, 23, 0.08);
+}
+.nav-rail .identity {
+  border-top: 1px solid var(--line);
+  padding: 12px 0 0;
+  margin-top: auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.channels-pane {
+  width: 262px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 12px 14px;
+  height: 100dvh;
+  overflow: hidden;
+  transition: width 0.18s ease, padding 0.18s ease;
+}
+.channels-pane.collapsed {
+  width: 44px;
+  padding: 16px 6px;
+  align-items: center;
+}
+@media (max-width: 760px) {
+  aside {
+    flex-direction: column;
+    overflow: auto;
+    padding: 16px;
+  }
+  .nav-rail {
+    width: 100%;
+    height: auto;
+    border-right: none;
+    border-bottom: 1px solid #dfdbd1;
+    padding: 0 0 12px;
+    background: transparent;
+  }
+  .nav-rail .brand {
+    font-size: 22px;
+    gap: 10px;
+  }
+  .nav-rail nav {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .channels-pane {
+    width: 100%;
+    height: auto;
+    padding: 12px 0 0;
+  }
 }
 .brand {
   display: flex;
