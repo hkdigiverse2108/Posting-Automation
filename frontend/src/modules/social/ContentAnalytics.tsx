@@ -819,30 +819,38 @@ export default function ContentAnalytics({
                   Click any channel to view its detailed analytics
                 </small>
               </div>
-              <table
-                style={{
-                  width: "100%",
-                  borderCollapse: "collapse",
-                  fontSize: "13px",
-                }}
-              >
-                <thead>
-                  <tr
+              <div style={{ maxHeight: "360px", overflowY: "auto", overflowX: "auto" }}>
+                <table
+                  style={{
+                    width: "100%",
+                    borderCollapse: "collapse",
+                    fontSize: "13px",
+                  }}
+                >
+                  <thead
                     style={{
-                      textAlign: "left",
-                      borderBottom: "1px solid var(--line, #e2ddd5)",
-                      opacity: 0.7,
-                      fontSize: "12px",
+                      position: "sticky",
+                      top: 0,
+                      background: "var(--card, #ffffff)",
+                      zIndex: 1,
                     }}
                   >
-                    <th style={{ padding: "8px 10px" }}>Channel</th>
-                    <th style={{ padding: "8px 10px" }}>Group</th>
-                    <th style={{ padding: "8px 10px", textAlign: "right" }}>Total</th>
-                    <th style={{ padding: "8px 10px", textAlign: "right" }}>Published</th>
-                    <th style={{ padding: "8px 10px", textAlign: "right" }}>Scheduled</th>
-                    <th style={{ padding: "8px 10px", textAlign: "right" }}>Failed</th>
-                  </tr>
-                </thead>
+                    <tr
+                      style={{
+                        textAlign: "left",
+                        borderBottom: "1px solid var(--line, #e2ddd5)",
+                        opacity: 0.75,
+                        fontSize: "12px",
+                      }}
+                    >
+                      <th style={{ padding: "8px 10px" }}>Channel</th>
+                      <th style={{ padding: "8px 10px" }}>Group</th>
+                      <th style={{ padding: "8px 10px", textAlign: "right" }}>Total</th>
+                      <th style={{ padding: "8px 10px", textAlign: "right" }}>Published</th>
+                      <th style={{ padding: "8px 10px", textAlign: "right" }}>Scheduled</th>
+                      <th style={{ padding: "8px 10px", textAlign: "right" }}>Failed</th>
+                    </tr>
+                  </thead>
                 <tbody>
                   {scopedAccounts.map((acc) => {
                     const row = stats.byAccount[acc.id] || {
@@ -906,8 +914,9 @@ export default function ContentAnalytics({
                       </tr>
                     );
                   })}
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
