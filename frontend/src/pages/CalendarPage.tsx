@@ -1766,6 +1766,21 @@ export default function CalendarPage({
                     const { id, revision, deliveries } = target;
                     const singleDeliv = deliveries.length === 1 ? deliveries[0].id : undefined;
                     setDeletePost(null);
+                    set((list) =>
+                      singleDeliv
+                        ? list
+                            .map((item) =>
+                              item.id === id
+                                ? {
+                                    ...item,
+                                    revision: item.revision + 1,
+                                    deliveries: item.deliveries.filter((d) => d.id !== singleDeliv),
+                                  }
+                                : item,
+                            )
+                            .filter((item) => item.deliveries.length > 0)
+                        : list.filter((item) => item.id !== id),
+                    );
                     try {
                       const qs =
                         `?revision=${revision}&remote_delete=${deleteRemote ? 1 : 0}` +
@@ -1774,7 +1789,6 @@ export default function CalendarPage({
                         deleted: boolean;
                         remote_results?: Array<{ network: string; status: string; detail?: string }>;
                       }>("/posts/" + id + qs, "DELETE");
-                      reload((v) => v + 1);
                       const rr = res?.remote_results || [];
                       const deletedRemote = rr.some((x) => x.status === "deleted");
                       const unsupported = rr.find((x) => x.status === "unsupported");
@@ -1788,6 +1802,7 @@ export default function CalendarPage({
                         notify("Post deleted");
                       }
                     } catch (err) {
+                      reload((v) => v + 1);
                       notify((err as Error).message);
                     }
                   }}
