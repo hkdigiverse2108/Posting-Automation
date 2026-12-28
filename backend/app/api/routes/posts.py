@@ -235,13 +235,179 @@ def update(i: int, b: Post, u=Depends(editor)):
     return res
 
 
+def _delete_remote_delivery(client, r):
+    from urllib.parse import quote
+    from app.core.config import LI_VERSION
+    from app.social.oauth import bearer
+    from app.social.publish import GRAPH
+
+    net = r["network"]
+    remote = str(r["remote"] or "").strip()
+    if not remote:
+        return {"network": net, "status": "local_only"}
+    try:
+        tok = bearer(client, dict(r))
+    except Exception as exc:
+        return {"network": net, "status": "error", "detail": str(exc)}
+
+    if net == "youtube":
+        yt_id = remote
+        if remote.startswith("http"):
+            import re
+            m_yt = re.search(r"(?:v=|/shorts/|youtu\.be/)([A-Za-z0-9_-]{11})", remote)
+            yt_id = m_yt.group(1) if m_yt else ""
+        if not yt_id:
+            return {"network": net, "status": "skipped", "detail": "Invalid YouTube ID"}
+        res = client.delete(
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={"id": yt_id},
+            headers={"Authorization": "Bearer " + tok},
+        )
+        return {"network": net, "status": "deleted" if res.status_code in (200, 204) else "error", "code": res.status_code}
+
+    if net == "facebook":
+        fb_id = _extract_fb_id(remote)
+        if not fb_id:
+            return {"network": net, "status": "skipped", "detail": "Invalid Facebook ID"}
+        ext_id = str(r["external"] or "").strip() if "external" in r.keys() else ""
+        updated_ts = int(r["updated"] or 0) if "updated" in r.keys() else 0
+        caption = str(r["caption"] or "") if "caption" in r.keys() else ""
+        candidates = [f"{ext_id}_{fb_id}", fb_id] if (ext_id and "_" not in fb_id) else [fb_id]
+        for cid in candidates:
+            res = client.delete(
+                f"{GRAPH}/{cid}",
+                headers={"Authorization": "Bearer " + tok},
+            )
+            if res.status_code in (200, 204):
+                return {"network": net, "status": "deleted"}
+        # Fallback for Reels: resolve video_id from /{ext_id}/video_reels and delete
+        if ext_id:
+            try:
+                vr = client.get(
+                    f"{GRAPH}/{ext_id}/video_reels",
+                    params={"fields": "id,permalink_url,created_time,description", "limit": 50},
+                    headers={"Authorization": "Bearer " + tok},
+                )
+                if vr.status_code == 200:
+                    matched = _match_fb_reel(vr.json().get("data") or [], fb_id, updated_ts, caption)
+                    if matched and matched.get("id"):
+                        res2 = client.delete(
+                            f"{GRAPH}/{matched['id']}",
+                            headers={"Authorization": "Bearer " + tok},
+                        )
+                        if res2.status_code in (200, 204):
+                            return {"network": net, "status": "deleted"}
+            except Exception:
+                pass
+        return {"network": net, "status": "error", "detail": "Facebook rejected delete"}
+
+    if net == "linkedin":
+        li_urn = remote
+        if remote.startswith("http"):
+            import re
+            m_li = re.search(r"(urn:li:[^/?#]+)", remote)
+            li_urn = m_li.group(1) if m_li else ""
+        if not li_urn:
+            return {"network": net, "status": "skipped", "detail": "Invalid LinkedIn URN"}
+        li_headers = {
+            "Authorization": "Bearer " + tok,
+            "LinkedIn-Version": LI_VERSION,
+            "X-Restli-Protocol-Version": "2.0.0",
+        }
+        edge = "ugcPosts" if "ugcPost" in li_urn else "posts"
+        res = client.delete(
+            f"https://api.linkedin.com/rest/{edge}/{quote(li_urn, safe='')}",
+            headers=li_headers,
+        )
+        return {"network": net, "status": "deleted" if res.status_code in (200, 204) else "error", "code": res.status_code}
+
+    if net == "x":
+        th_id = remote
+        if remote.startswith("http"):
+            import re
+            m_th = re.search(r"/post/([^/?#]+)", remote)
+            shortcode = m_th.group(1) if m_th else ""
+            th_id = ""
+            if shortcode:
+                tlist = client.get(
+                    "https://graph.threads.net/v1.0/me/threads",
+                    params={"fields": "id,permalink", "limit": 50},
+                    headers={"Authorization": "Bearer " + tok},
+                )
+                if tlist.status_code == 200:
+                    for item in tlist.json().get("data") or []:
+                        if shortcode in str(item.get("permalink") or ""):
+                            th_id = str(item.get("id") or "")
+                            break
+        if not th_id:
+            return {"network": net, "status": "skipped", "detail": "Threads ID not found"}
+        res = client.delete(
+            f"https://graph.threads.net/v1.0/{th_id}",
+            headers={"Authorization": "Bearer " + tok},
+        )
+        return {"network": net, "status": "deleted" if res.status_code in (200, 204) else "error", "code": res.status_code}
+
+    if net == "instagram":
+        return {"network": net, "status": "unsupported", "detail": "Instagram API does not allow deleting published posts"}
+
+    return {"network": net, "status": "skipped"}
+
+
 @router.delete("/posts/{i}")
-def delete(i: int, revision: int, u=Depends(editor)):
+def delete(
+    i: int,
+    revision: int,
+    delivery_id: int | None = None,
+    remote_delete: bool = True,
+    u=Depends(editor),
+):
+    with db() as c:
+        post_row = c.execute("SELECT id, revision FROM posts WHERE id=?", (i,)).fetchone()
+        if not post_row:
+            raise HTTPException(404, "Post not found")
+        if int(post_row["revision"]) != revision:
+            raise HTTPException(409, "Post was modified. Refresh and try again.")
+
+        if delivery_id is not None:
+            deliv_rows = c.execute(
+                """SELECT d.id, d.remote, d.updated, p.caption, a.id AS account_id, a.network, a.token, a.expires, a.external
+                   FROM deliveries d
+                   JOIN posts p ON p.id=d.post
+                   JOIN accounts a ON a.id=d.account
+                   WHERE d.post=? AND d.id=?""",
+                (i, delivery_id),
+            ).fetchall()
+        else:
+            deliv_rows = c.execute(
+                """SELECT d.id, d.remote, d.updated, p.caption, a.id AS account_id, a.network, a.token, a.expires, a.external
+                   FROM deliveries d
+                   JOIN posts p ON p.id=d.post
+                   JOIN accounts a ON a.id=d.account
+                   WHERE d.post=?""",
+                (i,),
+            ).fetchall()
+
+    remote_results = []
+    if remote_delete and any(str(r["remote"] or "").strip() for r in deliv_rows):
+        import httpx
+        with httpx.Client(timeout=10) as client:
+            for r in deliv_rows:
+                if str(r["remote"] or "").strip():
+                    remote_results.append(_delete_remote_delivery(client, r))
+
     with db(True) as c:
-        editable(c, i, revision)
-        c.execute("DELETE FROM posts WHERE id=?", (i,))
+        if delivery_id is not None:
+            c.execute("DELETE FROM deliveries WHERE id=? AND post=?", (delivery_id, i))
+            rem = c.execute("SELECT COUNT(*) FROM deliveries WHERE post=?", (i,)).fetchone()[0]
+            if rem == 0:
+                c.execute("DELETE FROM posts WHERE id=?", (i,))
+            else:
+                c.execute("UPDATE posts SET revision=revision+1 WHERE id=?", (i,))
+        else:
+            c.execute("DELETE FROM posts WHERE id=?", (i,))
     cache_bump("posts:v")
     async_sync_mongo()
+    return {"deleted": True, "remote_results": remote_results}
 
 
 @router.post("/deliveries/{i}/retry")

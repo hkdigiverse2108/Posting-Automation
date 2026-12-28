@@ -215,7 +215,7 @@ export default function CalendarPage({
         .catch(() => {});
     }
   }, [statsPost?.id]);
-  const [deletePost, setDeletePost] = useState<Post | null>(null);
+  const [deletePost, setDeletePost] = useState<{ post: Post; mode: "local" | "remote" } | null>(null);
   const [focus, go] = useState(() =>
       initial ? iso(new Date(initial * 1000)) : today(),
     ),
@@ -600,16 +600,59 @@ export default function CalendarPage({
             >
               <Copy size={13} />
             </button>
-            {edit && (
-              <button
-                type="button"
-                title="Delete"
-                onClick={() => setDeletePost(p)}
-                style={{ background: "none", border: "none", color: "#f87171", cursor: "pointer", padding: "2px", display: "flex" }}
-              >
-                <Trash2 size={13} />
-              </button>
-            )}
+            {edit && (() => {
+              const isRemotePosted = p.deliveries.some((d) => Boolean(d.remote));
+              return (
+                <>
+                  <button
+                    type="button"
+                    title={
+                      isRemotePosted
+                        ? "Remove from calendar only (keep on social media)"
+                        : "Delete"
+                    }
+                    onClick={() => setDeletePost({ post: p, mode: "local" })}
+                    style={{
+                      background: isRemotePosted ? "#f5f5f4" : "none",
+                      border: isRemotePosted ? "1px solid #d6d3d1" : "none",
+                      borderRadius: isRemotePosted ? "999px" : undefined,
+                      color: isRemotePosted ? "#57534e" : "#f87171",
+                      cursor: "pointer",
+                      padding: isRemotePosted ? "2px 6px" : "2px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "3px",
+                    }}
+                  >
+                    {isRemotePosted && <CalendarDays size={10} />}
+                    <Trash2 size={12} />
+                  </button>
+                  {isRemotePosted && (
+                    <button
+                      type="button"
+                      title="Delete from social platform & calendar"
+                      onClick={() => setDeletePost({ post: p, mode: "remote" })}
+                      style={{
+                        background: "#fee2e2",
+                        border: "1px solid #fca5a5",
+                        borderRadius: "999px",
+                        color: "#dc2626",
+                        cursor: "pointer",
+                        padding: "2px 6px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "3px",
+                        fontSize: "10px",
+                        fontWeight: 700,
+                      }}
+                    >
+                      <Trash2 size={12} />
+                      <Globe2 size={10} />
+                    </button>
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
         <button
@@ -1568,26 +1611,208 @@ export default function CalendarPage({
           saved={saved}
         />
       )}
-      <ConfirmModal
-        open={!!deletePost}
-        title="Delete Post"
-        message={deletePost ? `Delete "${deletePost.title}"? This cannot be undone.` : ""}
-        confirmLabel="Delete"
-        danger
-        onCancel={() => setDeletePost(null)}
-        onConfirm={async () => {
-          if (!deletePost) return;
-          const { id, revision } = deletePost;
-          setDeletePost(null);
-          try {
-            await api("/posts/" + id + "?revision=" + revision, "DELETE");
-            reload((v) => v + 1);
-            notify("Post deleted");
-          } catch (err) {
-            notify((err as Error).message);
-          }
-        }}
-      />
+      {deletePost && (() => {
+        const target = deletePost.post;
+        const mode = deletePost.mode;
+        const deliv = target.deliveries[0];
+        const acc = deliv ? w.accounts.find((a) => a.id === deliv.account) : undefined;
+        const isLive = target.deliveries.some((d) => Boolean(d.remote));
+        const deleteRemote = isLive && mode === "remote";
+        const KindIcon = kindIcons[target.kind];
+        return (
+          <Modal
+            title={deleteRemote ? "Delete from Platform & Calendar" : "Remove from Calendar"}
+            close={() => setDeletePost(null)}
+          >
+            <div className="stack pad" style={{ gap: "14px" }}>
+              {/* Post + Platform Summary Card */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "12px",
+                  padding: "12px",
+                  borderRadius: "12px",
+                  border: "1px solid var(--line, #e2ddd5)",
+                  background: "var(--soft, #f8f6f2)",
+                }}
+              >
+                {target.thumbnail || target.media ? (
+                  <img
+                    src={target.thumbnail || mediaUrl(target.media!, true)}
+                    alt=""
+                    style={{
+                      width: "46px",
+                      height: "46px",
+                      borderRadius: "9px",
+                      objectFit: "cover",
+                      flexShrink: 0,
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: "46px",
+                      height: "46px",
+                      borderRadius: "9px",
+                      background: "rgba(28, 25, 23, 0.06)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <KindIcon size={18} />
+                  </div>
+                )}
+
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="truncate" style={{ fontWeight: 700, fontSize: "14px" }}>
+                    {target.title}
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      fontSize: "12px",
+                      opacity: 0.75,
+                      marginTop: "3px",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    {acc && (
+                      <span
+                        className="inline"
+                        style={{
+                          fontWeight: 600,
+                          color: "var(--ink, #1c1917)",
+                          opacity: 1,
+                        }}
+                      >
+                        <Net n={acc.network} />
+                        <span>{acc.name}</span>
+                      </span>
+                    )}
+                    {acc && <span>·</span>}
+                    <span>{kinds[target.kind]}</span>
+                    <span>·</span>
+                    <span>{clock(target)}</span>
+                  </div>
+                </div>
+
+                <span
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    padding: "4px 10px",
+                    borderRadius: "999px",
+                    flexShrink: 0,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    background: deleteRemote ? "#fee2e2" : "#fef3c7",
+                    color: deleteRemote ? "#b91c1c" : "#92400e",
+                    border: deleteRemote ? "1px solid #fca5a5" : "1px solid #fcd34d",
+                  }}
+                >
+                  {deleteRemote ? <Globe2 size={12} /> : <CalendarDays size={12} />}
+                  {deleteRemote ? "Live + Calendar" : "Calendar only"}
+                </span>
+              </div>
+
+              {isLive && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "10px",
+                    padding: "10px 12px",
+                    borderRadius: "10px",
+                    background: deleteRemote ? "#fef2f2" : "#f0fdf4",
+                    border: deleteRemote ? "1px solid #fecaca" : "1px solid #bbf7d0",
+                    color: deleteRemote ? "#991b1b" : "#166534",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                  }}
+                >
+                  {acc && <Net n={acc.network} />}
+                  <span>
+                    {deleteRemote
+                      ? `Warning: This will permanently delete the post from ${acc ? acc.name : "the social platform"} and your calendar.`
+                      : `Safe removal: The post will stay live on ${acc ? acc.name : "social media"} and only be removed from your calendar.`}
+                  </span>
+                </div>
+              )}
+
+              {!isLive && (
+                <p style={{ margin: 0, fontSize: "13.5px", lineHeight: 1.5, opacity: 0.85 }}>
+                  {`Delete "${target.title}"? This action cannot be undone.`}
+                </p>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "4px" }}>
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => setDeletePost(null)}
+                  style={{ padding: "8px 16px", borderRadius: "10px", fontSize: "13px" }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const { id, revision, deliveries } = target;
+                    const singleDeliv = deliveries.length === 1 ? deliveries[0].id : undefined;
+                    setDeletePost(null);
+                    try {
+                      const qs =
+                        `?revision=${revision}&remote_delete=${deleteRemote ? 1 : 0}` +
+                        (singleDeliv ? `&delivery_id=${singleDeliv}` : "");
+                      const res = await api<{
+                        deleted: boolean;
+                        remote_results?: Array<{ network: string; status: string; detail?: string }>;
+                      }>("/posts/" + id + qs, "DELETE");
+                      reload((v) => v + 1);
+                      const rr = res?.remote_results || [];
+                      const deletedRemote = rr.some((x) => x.status === "deleted");
+                      const unsupported = rr.find((x) => x.status === "unsupported");
+                      if (!deleteRemote) {
+                        notify("Removed from calendar");
+                      } else if (deletedRemote && !unsupported) {
+                        notify("Post deleted from platform and calendar");
+                      } else if (unsupported?.detail) {
+                        notify(`Removed from calendar (${unsupported.detail})`);
+                      } else {
+                        notify("Post deleted");
+                      }
+                    } catch (err) {
+                      notify((err as Error).message);
+                    }
+                  }}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: "10px",
+                    border: "none",
+                    background: deleteRemote ? "#dc2626" : "#b45309",
+                    color: "#ffffff",
+                    fontWeight: 700,
+                    fontSize: "13px",
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                  }}
+                >
+                  {deleteRemote ? <Globe2 size={14} /> : <CalendarDays size={14} />}
+                  {deleteRemote ? "Delete from Platform & Calendar" : "Remove from Calendar"}
+                </button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
     </>
   );
 }
