@@ -42,7 +42,7 @@ MEDIA = DATA / "media"
 MEDIA.mkdir(exist_ok=True)
 MODULES = {"dashboard", "calendar", "publish", "media", "hrms", "logs", "tasks", "profile"}
 NETWORKS = ("instagram", "facebook", "linkedin", "youtube", "x")
-MAX_MB = int(env("MAX_MB", "250"))
+MAX_MB = int(env("MAX_MB", "950"))
 POLL = max(1, int(env("POLL_SECONDS", "5")))
 if MAX_MB < 1:
     raise RuntimeError("MAX_MB must be positive")

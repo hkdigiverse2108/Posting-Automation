@@ -275,14 +275,18 @@ def prepare_from_hrms(b: HrmsPrepareRequest, u=Depends(editor)):
     base, _ = _hrms_config()
     with db() as c:
         brand_name = (b.project_name or "").strip()[:80]
-        row = (
-            c.execute(
-                "SELECT id FROM companies WHERE id>0 AND fold(name)=fold(?)",
-                (brand_name,),
-            ).fetchone()
-            if brand_name
-            else None
-        )
+        clean_brand = re.sub(
+            r"\s*-\s*(?:creative|marketing)$", "", brand_name, flags=re.I
+        ).strip()
+        row = None
+        for candidate in (brand_name, clean_brand):
+            if candidate:
+                row = c.execute(
+                    "SELECT id FROM companies WHERE id>0 AND fold(name)=fold(?)",
+                    (candidate,),
+                ).fetchone()
+                if row:
+                    break
         company_id = row[0] if row else 0
 
     ct = (b.content_type or "Post").strip().lower()

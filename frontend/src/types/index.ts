@@ -71,6 +71,7 @@ export interface Post extends Omit<Asset, "id" | "name"> {
   privacy: string;
   kids: number;
   revision: number;
+  author?: string;
   settings?: Record<string, Record<string, unknown>>;
   thumbnail?: string;
   deliveries: Delivery[];

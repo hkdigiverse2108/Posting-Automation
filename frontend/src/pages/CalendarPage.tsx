@@ -734,7 +734,7 @@ export default function CalendarPage({
               {p.caption}
             </small>
           )}
-          {ch && (
+          {(ch || p.author) && (
             <small
               className="truncate"
               style={{
@@ -744,7 +744,9 @@ export default function CalendarPage({
                 fontWeight: 600,
               }}
             >
-              {ch.name}
+              {ch ? ch.name : ""}
+              {ch && p.author ? " · " : ""}
+              {p.author ? `by ${p.author}` : ""}
             </small>
           )}
         </button>

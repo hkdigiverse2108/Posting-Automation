@@ -89,7 +89,7 @@ export default function Composer({
   const [view, inspect] = useState(!!entry.view),
     [copy, duplicate] = useState(!!entry.copy),
     [library, pick] = useState(false),
-    [customerFilter, setCustomerFilter] = useState<number>(0),
+    [customerFilter, setCustomerFilter] = useState<number>(scope.company || 0),
     [browseOpen, setBrowseOpen] = useState(false),
     [browseQuery, setBrowseQuery] = useState(""),
     [browseNetwork, setBrowseNetwork] = useState<string>("all");
@@ -125,7 +125,9 @@ export default function Composer({
         .filter(
           (a) =>
             usable(a, w) &&
-            a.id === scope.account &&
+            (scope.account > 0
+              ? a.id === scope.account
+              : scope.company > 0 && a.company === scope.company) &&
             isCompatible(a.network, kind),
         )
         .map((a) => a.id),
