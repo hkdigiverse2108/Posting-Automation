@@ -37,7 +37,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS companies(id INTEGER PRIMARY KEY,name TEXT COLLATE NOCASE NOT NULL UNIQUE,settings TEXT DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,company INTEGER NOT NULL REFERENCES companies(id),network TEXT,name TEXT,external TEXT,token TEXT,expires INTEGER,enabled INTEGER DEFAULT 1,sandbox INTEGER,avatar TEXT DEFAULT '',UNIQUE(network,external));
         CREATE TABLE IF NOT EXISTS flows(id TEXT PRIMARY KEY,owner INTEGER,expires INTEGER,payload TEXT);
-        CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,name TEXT,video INTEGER,size INTEGER,width INTEGER,height INTEGER,duration REAL,created INTEGER);
+        CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,name TEXT,video INTEGER,size INTEGER,width INTEGER,height INTEGER,duration REAL,created INTEGER,source_url TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER,title TEXT,caption TEXT,kind TEXT,media TEXT REFERENCES media(id),due INTEGER,privacy TEXT,kids INTEGER,revision INTEGER DEFAULT 1,hrms_content_id TEXT DEFAULT '',thumbnail TEXT DEFAULT '',media_ids TEXT DEFAULT '[]',settings TEXT DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY AUTOINCREMENT,post INTEGER REFERENCES posts(id) ON DELETE CASCADE,account INTEGER REFERENCES accounts(id),status TEXT,error TEXT DEFAULT '',remote TEXT DEFAULT '',updated INTEGER, UNIQUE(post,account));
         CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY AUTOINCREMENT,delivery_id INTEGER,post_id INTEGER,post_title TEXT DEFAULT '',kind TEXT DEFAULT '',company_id INTEGER,company_name TEXT DEFAULT '',account_id INTEGER,account_name TEXT DEFAULT '',network TEXT DEFAULT '',status TEXT NOT NULL,remote TEXT DEFAULT '',release_url TEXT DEFAULT '',error TEXT DEFAULT '',created_at INTEGER NOT NULL);
@@ -67,6 +67,10 @@ def init_db():
         ccols = {r[1] for r in c.execute("PRAGMA table_info(companies)").fetchall()}
         if "settings" not in ccols:
             c.execute("ALTER TABLE companies ADD COLUMN settings TEXT DEFAULT '{}'")
+        mcols = {r[1] for r in c.execute("PRAGMA table_info(media)").fetchall()}
+        if "source_url" not in mcols:
+            c.execute("ALTER TABLE media ADD COLUMN source_url TEXT DEFAULT ''")
+        c.execute("CREATE INDEX IF NOT EXISTS by_media_source ON media(source_url)")
         lcols = {r[1] for r in c.execute("PRAGMA table_info(logs)").fetchall()}
         if "release_url" not in lcols:
             c.execute("ALTER TABLE logs ADD COLUMN release_url TEXT DEFAULT ''")

@@ -81,6 +81,21 @@ def normalize_media_download_url(raw_url: str, hrms_base: str) -> str:
     return raw
 
 
+def _find_reusable_media(url: str) -> tuple[str, bool] | None:
+    if not url:
+        return None
+    with db() as c:
+        rows = c.execute(
+            "SELECT id, video FROM media WHERE source_url=? ORDER BY created DESC LIMIT 5",
+            (url,),
+        ).fetchall()
+    for row in rows:
+        m = dict(row)
+        if path(m).exists():
+            return m["id"], bool(m["video"])
+    return None
+
+
 def download_remote_media(
     raw_url: str,
     hrms_base: str,
@@ -88,10 +103,14 @@ def download_remote_media(
     account: int,
     title: str,
     kind: Literal["", "image", "video", "story", "reel"],
-) -> tuple[str, bool]:
+) -> tuple[str, bool, bool]:
     url = normalize_media_download_url(raw_url, hrms_base)
     if not url:
         raise HTTPException(422, "Empty media URL")
+
+    existing = _find_reusable_media(url)
+    if existing:
+        return existing[0], existing[1], True
 
     i = uuid.uuid4().hex
     tmp = MEDIA / (i + ".tmp")
@@ -125,7 +144,9 @@ def download_remote_media(
         ext = ".mp4" if is_video else ".jpg"
         safe_name = (re.sub(r"[^a-zA-Z0-9._-]+", "_", title).strip("_") or "hrms_media")[:80] + ext
         save_media_from_tmp(tmp, i, safe_name, is_video, company, account, title[:150], kind)
-        return i, is_video
+        with db(True) as c:
+            c.execute("UPDATE media SET source_url=? WHERE id=?", (url, i))
+        return i, is_video, False
     except HTTPException:
         path({"id": i, "video": False}).unlink(missing_ok=True)
         path({"id": i, "video": True}).unlink(missing_ok=True)
@@ -140,7 +161,21 @@ def download_remote_media(
         tmp.unlink(missing_ok=True)
 
 
-def download_remote_thumbnail(raw_url: str, hrms_base: str) -> str:
+def _find_reusable_thumbnail(content_id: str) -> str:
+    if not content_id:
+        return ""
+    with db() as c:
+        row = c.execute(
+            "SELECT thumbnail FROM posts WHERE hrms_content_id=? AND thumbnail!='' ORDER BY id DESC LIMIT 1",
+            (content_id,),
+        ).fetchone()
+    return row[0] if row else ""
+
+
+def download_remote_thumbnail(raw_url: str, hrms_base: str, content_id: str = "") -> str:
+    cached = _find_reusable_thumbnail(content_id)
+    if cached:
+        return cached
     url = normalize_media_download_url(raw_url, hrms_base)
     if not url:
         return ""
@@ -305,7 +340,7 @@ def prepare_from_hrms(b: HrmsPrepareRequest, u=Depends(editor)):
         media_kind: Literal["", "image", "video", "story", "reel"] = (
             "reel" if mapped_kind == "reel" else "story" if mapped_kind == "story" else ""
         )
-        media_id, is_video = download_remote_media(
+        media_id, is_video, _ = download_remote_media(
             b.media_url,
             base,
             company_id,
@@ -322,7 +357,7 @@ def prepare_from_hrms(b: HrmsPrepareRequest, u=Depends(editor)):
 
     thumbnail_data = ""
     if b.thumbnail_url.strip():
-        thumbnail_data = download_remote_thumbnail(b.thumbnail_url, base)
+        thumbnail_data = download_remote_thumbnail(b.thumbnail_url, base, b.content_id)
 
     date_part = (b.schedule_date or datetime.now().strftime("%Y-%m-%d")).split("T")[0]
     return {
@@ -384,11 +419,12 @@ def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
         mapped_kind = "text"
 
     media_id: str | None = None
+    reused_media = False
     if b.media_url.strip():
         media_kind: Literal["", "image", "video", "story", "reel"] = (
             "reel" if mapped_kind == "reel" else "story" if mapped_kind == "story" else ""
         )
-        media_id, is_video = download_remote_media(
+        media_id, is_video, reused_media = download_remote_media(
             b.media_url,
             base,
             company_id,
@@ -401,7 +437,7 @@ def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
 
     thumbnail_data = ""
     if b.thumbnail_url.strip():
-        thumbnail_data = download_remote_thumbnail(b.thumbnail_url, base)
+        thumbnail_data = download_remote_thumbnail(b.thumbnail_url, base, b.content_id)
 
     draft = b.action == "draft"
     post_payload = PostSchema(
@@ -455,7 +491,7 @@ def import_from_hrms(b: HrmsImportRequest, u=Depends(editor)):
                 [(post_id, acc_id, "draft" if draft else "scheduled", now()) for acc_id in b.accounts],
             )
     except HTTPException:
-        if media_id:
+        if media_id and not reused_media:
             with db(True) as c:
                 c.execute("DELETE FROM media_info WHERE media=?", (media_id,))
                 c.execute("DELETE FROM media WHERE id=?", (media_id,))

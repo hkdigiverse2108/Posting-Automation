@@ -90,7 +90,12 @@ def _sanitize_caption(text: str, max_chars: int) -> str:
 
 
 def generate_platform_captions(payload: dict) -> dict[str, str]:
-    api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    api_key = (
+        os.getenv("GEMINI_API_KEY")
+        or os.getenv("GEMINIAPIKEY")
+        or os.getenv("GOOGLE_API_KEY")
+        or ""
+    ).strip()
     if not api_key:
         try:
             from pathlib import Path
@@ -98,7 +103,10 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
 
             env_map = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
             api_key = str(
-                env_map.get("GEMINI_API_KEY") or env_map.get("GOOGLE_API_KEY") or ""
+                env_map.get("GEMINI_API_KEY")
+                or env_map.get("GEMINIAPIKEY")
+                or env_map.get("GOOGLE_API_KEY")
+                or ""
             ).strip()
         except Exception:
             pass
