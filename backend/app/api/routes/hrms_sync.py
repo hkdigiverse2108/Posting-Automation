@@ -63,17 +63,17 @@ def normalize_media_download_url(raw_url: str, hrms_base: str) -> str:
             file_ids = re.findall(r"(?:id=|/file/d/)([a-zA-Z0-9_-]{25,45})", html)
             first_file = next((x for x in file_ids if x != fid), None)
             if first_file:
-                return f"https://drive.google.com/uc?export=download&id={first_file}"
+                return f"https://drive.usercontent.google.com/download?id={first_file}&export=download&confirm=t"
         except Exception:
             pass
-        raise HTTPException(422, "Could not find a downloadable file inside the Google Drive folder.")
+        raise HTTPException(422, "Could not find a downloadable file inside the Google Drive folder (check sharing is 'Anyone with the link').")
 
-    # Convert Google Drive share links to direct download URLs
+    # Convert Google Drive share links to direct download URLs (bypasses virus-scan HTML for large videos)
     m = re.search(r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)", raw)
     if not m:
         m = re.search(r"drive\.google\.com/(?:open|uc)\?(?:.*&)?id=([a-zA-Z0-9_-]+)", raw)
     if m:
-        return f"https://drive.google.com/uc?export=download&id={m.group(1)}"
+        return f"https://drive.usercontent.google.com/download?id={m.group(1)}&export=download&confirm=t"
 
     parsed = urlsplit(raw)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -102,6 +102,11 @@ def download_remote_media(
                     raise HTTPException(422, f"Failed to download media (HTTP {res.status_code})")
                 ctype = (res.headers.get("content-type") or "").lower()
                 if "text/html" in ctype:
+                    if "drive.google.com" in url or "drive.usercontent.google.com" in url:
+                        raise HTTPException(
+                            422,
+                            "Google Drive link is private or restricted. Set sharing to 'Anyone with the link' in Google Drive.",
+                        )
                     raise HTTPException(
                         422,
                         "Media URL returned an HTML page instead of a direct image/video file (check sharing permissions).",
