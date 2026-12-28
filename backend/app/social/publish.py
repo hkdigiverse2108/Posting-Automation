@@ -2,14 +2,25 @@
 
 import base64
 import json
+import logging
 import re
 import time
 from urllib.parse import quote, urlsplit
 
 from app.api.routes.media import path, signed
+from app.api.routes.posts import signed_post_thumbnail
 from app.core.config import GRAPH, LI_VERSION
 from app.social import ProviderError, check
 from app.social.oauth import bearer
+
+
+def _decode_thumb(p):
+    thumb = (p.get("thumbnail") or "").strip()
+    if not thumb.startswith("data:image/") or ";base64," not in thumb:
+        return None
+    head, b64 = thumb.split(";base64,", 1)
+    ctype = head.split(":", 1)[1]
+    return ctype, base64.b64decode(b64)
 
 
 def upload_url(url, domain):
@@ -83,6 +94,8 @@ def instagram(c, a, p, m, t):
             options["caption"] = p["caption"]
             if video:
                 options.update(media_type="REELS", share_to_feed="true")
+                if _decode_thumb(p):
+                    options["cover_url"] = signed_post_thumbnail(p["id"])
         container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
         wait_container(container)
 
@@ -146,10 +159,27 @@ def facebook(c, a, p, m, t):
             return "submitted", post("photo_stories", photo_id=photo)["post_id"]
         result = post("photos", url=signed(m["id"]), message=p["caption"])
         return "published", with_permalink(result.get("post_id") or result["id"])
+    def apply_fb_thumb(video_id: str):
+        decoded = _decode_thumb(p)
+        if not decoded:
+            return
+        ctype, img_bytes = decoded
+        try:
+            check(
+                c.post(
+                    f"{GRAPH}/{video_id}/thumbnails",
+                    headers={"Authorization": "Bearer " + t},
+                    data={"is_preferred": "true"},
+                    files={"source": ("cover.jpg", img_bytes, ctype)},
+                )
+            )
+        except Exception as exc:
+            logging.warning("Facebook thumbnail upload skipped for %s: %s", video_id, exc)
+
     if p["kind"] == "video":
-        return "submitted", with_permalink(
-            post("videos", file_url=signed(m["id"]), description=p["caption"])["id"]
-        )
+        vid = post("videos", file_url=signed(m["id"]), description=p["caption"])["id"]
+        apply_fb_thumb(vid)
+        return "submitted", with_permalink(vid)
     edge = "video_stories" if story else "video_reels"
     init = post(edge, upload_phase="start")
     video = init["video_id"]
@@ -173,6 +203,8 @@ def facebook(c, a, p, m, t):
     result = post(edge, upload_phase="finish", video_id=video, **params)
     if not result.get("success") and not result.get("post_id"):
         raise ProviderError("Page did not confirm submission.")
+    if not story:
+        apply_fb_thumb(video)
     rid = result.get("post_id", video)
     return "submitted", rid if story else with_permalink(rid)
 
@@ -314,12 +346,9 @@ def youtube(c, a, p, m, t):
             )
         )
     vid = r.json()["id"]
-    thumb = (p.get("thumbnail") or "").strip()
-    if thumb.startswith("data:image/") and ";base64," in thumb:
-        import base64
-        head, b64 = thumb.split(";base64,", 1)
-        ctype = head.split(":", 1)[1]
-        img_bytes = base64.b64decode(b64)
+    decoded = _decode_thumb(p)
+    if decoded:
+        ctype, img_bytes = decoded
         c.post(
             "https://www.googleapis.com/upload/youtube/v3/thumbnails/set",
             params={"videoId": vid, "uploadType": "media"},

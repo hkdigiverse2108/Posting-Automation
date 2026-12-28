@@ -31,7 +31,9 @@ import {
   useResource,
   type Page,
 } from "./fileTools";
-const accept = "image/jpeg,image/png,image/webp,video/mp4";
+const videoAccept = "video/mp4,video/quicktime,.mov";
+const accept = "image/jpeg,image/png,image/webp," + videoAccept;
+const isVideoName = (name?: string) => /\.(mp4|mov)$/i.test(name || "");
 
 export function UploadButton({
   done,
@@ -54,7 +56,7 @@ export function UploadButton({
       ? accept
       : kind === "image"
         ? "image/jpeg,image/png,image/webp"
-        : "video/mp4";
+        : videoAccept;
   return (
     <div>
       <input
@@ -119,7 +121,7 @@ export function FileEditor({ initial, scope, close, saved }: EditorProps) {
   const { busy, run, error, err } = useJob();
   const video = initial
     ? !!initial.video
-    : !!file?.name.toLowerCase().endsWith(".mp4");
+    : isVideoName(file?.name);
   useEffect(() => {
     if (file) {
       const u = URL.createObjectURL(file);
@@ -136,7 +138,7 @@ export function FileEditor({ initial, scope, close, saved }: EditorProps) {
     err("");
     select(f);
     setTitle(f.name.replace(/\.[^.]+$/, "").slice(0, 150));
-    choose(f.name.toLowerCase().endsWith(".mp4") ? "video" : "image");
+    choose(isVideoName(f.name) ? "video" : "image");
   }
   function submit() {
     run(async () => {

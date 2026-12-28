@@ -2,7 +2,7 @@ import hashlib
 import json
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from app.api.deps import editor, reader
@@ -270,6 +270,38 @@ def generate_ai_captions(b: dict, u=Depends(reader)):
     from app.social.ai_captions import generate_platform_captions
 
     return {"captions": generate_platform_captions(b)}
+
+
+def signed_post_thumbnail(post_id: int) -> str:
+    import jwt
+    from app.core.config import SECRET, SITE
+
+    ticket = jwt.encode(
+        {"post_thumb": post_id, "exp": now() + 7200},
+        SECRET,
+        algorithm="HS256",
+    )
+    return f"{SITE}/api/posts/{post_id}/thumbnail?ticket={ticket}"
+
+
+@router.api_route("/posts/{i}/thumbnail", methods=["GET", "HEAD"])
+def post_thumbnail(i: int, ticket: str):
+    import base64
+    import jwt
+    from app.core.config import SECRET
+
+    try:
+        if jwt.decode(ticket, SECRET, algorithms=["HS256"])["post_thumb"] != i:
+            raise ValueError
+    except (jwt.PyJWTError, KeyError, ValueError):
+        raise HTTPException(403, "Link expired")
+    rows = q("SELECT thumbnail FROM posts WHERE id=?", i)[0]
+    thumb = (rows[0]["thumbnail"] if rows else "") or ""
+    if not thumb.startswith("data:image/") or ";base64," not in thumb:
+        raise HTTPException(404, "Thumbnail missing")
+    head, b64 = thumb.split(";base64,", 1)
+    ctype = head.split(":", 1)[1]
+    return Response(content=base64.b64decode(b64), media_type=ctype)
 
 
 @router.get("/posts/{i}/stats")

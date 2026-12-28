@@ -56,7 +56,7 @@ def file(i: str, preview: bool = False, u=Depends(reader)):
 
 
 def inspect_video(tmp, i):
-    def run(prog, *args):
+    def run(prog, *args, timeout_s=40):
         return subprocess.run(
             [
                 prog,
@@ -70,7 +70,7 @@ def inspect_video(tmp, i):
                 str(tmp),
                 *args,
             ],
-            timeout=40,
+            timeout=timeout_s,
             capture_output=True,
             check=True,
         ).stdout
@@ -79,18 +79,61 @@ def inspect_video(tmp, i):
     v = next(x for x in meta["streams"] if x["codec_type"] == "video")
     w, h = v["width"], v["height"]
     duration = float(meta["format"]["duration"])
-    if (
-        v["codec_name"] != "h264"
-        or any(
-            x["codec_type"] == "audio" and x["codec_name"] != "aac"
-            for x in meta["streams"]
-        )
-        or not (0 < duration <= 21600)
-        or max(w, h) > 4096
-    ):
+    if not (0 < duration <= 21600):
         raise HTTPException(
-            422, "Use MP4 with H.264 video, AAC audio and up to 4K resolution."
+            422, "Video duration must be between 1 second and 6 hours."
         )
+
+    needs_video = (
+        v.get("codec_name") != "h264"
+        or max(w, h) > 4096
+        or v.get("pix_fmt") not in (None, "yuv420p", "yuvj420p")
+    )
+    needs_audio = any(
+        x.get("codec_type") == "audio" and x.get("codec_name") != "aac"
+        for x in meta["streams"]
+    )
+    if needs_video or needs_audio:
+        converted = MEDIA / (i + ".h264.mp4")
+        try:
+            v_args = (
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "22",
+                    "-pix_fmt",
+                    "yuv420p",
+                    *(
+                        ["-vf", "scale='min(3840,iw)':-2"]
+                        if max(w, h) > 4096
+                        else []
+                    ),
+                ]
+                if needs_video
+                else ["-c:v", "copy"]
+            )
+            a_args = ["-c:a", "aac", "-b:a", "192k"] if needs_audio else ["-c:a", "copy"]
+            run(
+                "ffmpeg",
+                *v_args,
+                *a_args,
+                "-movflags",
+                "+faststart",
+                "-y",
+                str(converted),
+                timeout_s=300,
+            )
+            converted.replace(tmp)
+        finally:
+            converted.unlink(missing_ok=True)
+        meta = json.loads(run("ffprobe", "-show_streams", "-show_format", "-of", "json"))
+        v = next(x for x in meta["streams"] if x["codec_type"] == "video")
+        w, h = v["width"], v["height"]
+        duration = float(meta["format"]["duration"])
+
     for side in v.get("side_data_list", []):
         if side.get("rotation", 0) % 180:
             w, h = h, w
@@ -165,7 +208,7 @@ def upload(
     i = uuid.uuid4().hex
     tmp = MEDIA / (i + ".tmp")
     name = Path(file.filename or "upload").name[:180]
-    video = name.lower().endswith(".mp4")
+    video = name.lower().endswith((".mp4", ".mov"))
     try:
         with tmp.open("wb") as f:
             while block := file.file.read(1024 * 1024):
