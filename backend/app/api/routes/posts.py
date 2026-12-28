@@ -319,7 +319,43 @@ def _extract_fb_id(remote: str) -> str:
     return ""
 
 
-def _fetch_post_stats_rows(client, rows):
+def _parse_iso_ts(val: str) -> int:
+    if not val:
+        return 0
+    try:
+        from datetime import datetime
+        s = val.strip()
+        if s.endswith("+0000") or s.endswith("-0000"):
+            s = s[:-5] + "+00:00"
+        return int(datetime.fromisoformat(s).timestamp())
+    except Exception:
+        return 0
+
+
+def _match_fb_reel(reels: list, fb_id: str, updated_ts: int, caption: str):
+    if not reels:
+        return None
+    for item in reels:
+        iid = str(item.get("id") or "")
+        iperma = str(item.get("permalink_url") or "")
+        if fb_id and (iid == fb_id or fb_id in iperma):
+            return item
+    best = None
+    best_diff = 181
+    cap = (caption or "").strip()
+    for item in reels:
+        ct = _parse_iso_ts(str(item.get("created_time") or ""))
+        if updated_ts and ct:
+            diff = abs(ct - updated_ts)
+            if diff < best_diff:
+                best_diff = diff
+                best = item
+        elif cap and (item.get("description") or "").strip() == cap:
+            return item
+    return best
+
+
+def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
     from urllib.parse import quote
     from app.core.config import LI_VERSION
     from app.social.oauth import bearer
@@ -358,7 +394,41 @@ def _fetch_post_stats_rows(client, rows):
             fb_id = _extract_fb_id(remote)
             if not fb_id:
                 continue
-            ext_id = str(r["external"] or "").strip() if "external" in r.keys() else ""
+            r_keys = r.keys() if hasattr(r, "keys") else r.keys()
+            ext_id = str(r["external"] or "").strip() if "external" in r_keys else ""
+            updated_ts = int(r["updated"] or 0) if "updated" in r_keys else 0
+            caption = str(r["caption"] or "") if "caption" in r_keys else ""
+
+            # 1. Check cached or live Page video_reels (returns views, likes, comments without needing pages_read_engagement)
+            reels_list = None
+            if ext_id:
+                if fb_reels_cache is not None and ext_id in fb_reels_cache:
+                    reels_list = fb_reels_cache[ext_id]
+                else:
+                    try:
+                        vr = client.get(
+                            f"{GRAPH}/{ext_id}/video_reels",
+                            params={
+                                "fields": "id,permalink_url,views,created_time,description,likes.summary(true),comments.summary(true)",
+                                "limit": 50,
+                            },
+                            headers={"Authorization": "Bearer " + tok},
+                        )
+                        if vr.status_code == 200:
+                            reels_list = vr.json().get("data") or []
+                            if fb_reels_cache is not None:
+                                fb_reels_cache[ext_id] = reels_list
+                    except Exception:
+                        pass
+
+            matched_reel = _match_fb_reel(reels_list or [], fb_id, updated_ts, caption)
+            if matched_reel:
+                totals["views"] += int(matched_reel.get("views", 0) or 0)
+                totals["likes"] += int(((matched_reel.get("likes") or {}).get("summary") or {}).get("total_count", 0))
+                totals["comments"] += int(((matched_reel.get("comments") or {}).get("summary") or {}).get("total_count", 0))
+                continue
+
+            # 2. Fallback for non-reel Page posts (requires pages_read_engagement)
             candidates = [f"{ext_id}_{fb_id}", fb_id] if (ext_id and "_" not in fb_id) else [fb_id]
             matched_fb_obj = ""
             skip_insights = False
@@ -378,36 +448,16 @@ def _fetch_post_stats_rows(client, rows):
                         break
                     else:
                         err_code = ((res.json() or {}).get("error") or {}).get("code")
-                        if err_code == 10:
+                        if err_code in (10, 12, 190):
                             skip_insights = True
                             break
                 except Exception:
                     pass
-            if not matched_fb_obj and ext_id and not skip_insights:
-                try:
-                    vr = client.get(
-                        f"{GRAPH}/{ext_id}/video_reels",
-                        params={"fields": "id,permalink_url,views,likes.summary(true),comments.summary(true)", "limit": 25},
-                        headers={"Authorization": "Bearer " + tok},
-                    )
-                    if vr.status_code == 200:
-                        for item in vr.json().get("data") or []:
-                            iid = str(item.get("id") or "")
-                            iperma = str(item.get("permalink_url") or "")
-                            if iid == fb_id or fb_id in iperma:
-                                totals["views"] += int(item.get("views", 0) or 0)
-                                totals["likes"] += int(((item.get("likes") or {}).get("summary") or {}).get("total_count", 0))
-                                totals["comments"] += int(((item.get("comments") or {}).get("summary") or {}).get("total_count", 0))
-                                matched_fb_obj = iid
-                                break
-                except Exception:
-                    pass
-            if not skip_insights:
-                insight_id = matched_fb_obj or fb_id
+            if not skip_insights and matched_fb_obj:
                 for metrics in ("post_impressions_unique,post_impressions", "total_video_views", "blue_reels_play_count"):
                     try:
                         ins = client.get(
-                            f"{GRAPH}/{insight_id}/insights",
+                            f"{GRAPH}/{matched_fb_obj}/insights",
                             params={"metric": metrics},
                             headers={"Authorization": "Bearer " + tok},
                         )
@@ -544,8 +594,9 @@ def _fetch_post_stats_rows(client, rows):
 def post_stats(i: int, u=Depends(reader)):
     with db() as c:
         rows = c.execute(
-            """SELECT d.remote, a.id, a.network, a.token, a.expires, a.external
+            """SELECT d.remote, d.updated, p.caption, a.id, a.network, a.token, a.expires, a.external
                FROM deliveries d
+               JOIN posts p ON p.id = d.post
                JOIN accounts a ON a.id = d.account
                WHERE d.post=? AND d.remote<>''""",
             (i,),
@@ -565,8 +616,9 @@ def post_stats_batch(b: dict, u=Depends(reader)):
     placeholders = ",".join("?" for _ in post_ids)
     with db() as c:
         rows = c.execute(
-            f"""SELECT d.post, d.remote, a.id, a.network, a.token, a.expires, a.external
+            f"""SELECT d.post, d.remote, d.updated, p.caption, a.id, a.network, a.token, a.expires, a.external
                 FROM deliveries d
+                JOIN posts p ON p.id = d.post
                 JOIN accounts a ON a.id = d.account
                 WHERE d.post IN ({placeholders}) AND d.remote<>''""",
             tuple(post_ids),
@@ -574,6 +626,7 @@ def post_stats_batch(b: dict, u=Depends(reader)):
 
     by_post: dict[int, list] = {pid: [] for pid in post_ids}
     yt_by_account: dict[int, list[tuple[int, str, dict]]] = {}
+    fb_accounts: dict[str, dict] = {}
     other_by_post: dict[int, list] = {}
     for r in rows:
         pid = int(r["post"])
@@ -581,11 +634,14 @@ def post_stats_batch(b: dict, u=Depends(reader)):
         if r["network"] == "youtube":
             yt_by_account.setdefault(int(r["id"]), []).append((pid, str(r["remote"]), dict(r)))
         else:
+            if r["network"] == "facebook" and r["external"]:
+                fb_accounts.setdefault(str(r["external"]), dict(r))
             other_by_post.setdefault(pid, []).append(r)
 
     from concurrent.futures import ThreadPoolExecutor
     import httpx
     from app.social.oauth import bearer
+    from app.social.publish import GRAPH
 
     out: dict[str, dict[str, int]] = {
         str(pid): {"views": 0, "reach": 0, "saves": 0, "likes": 0, "comments": 0, "shares": 0}
@@ -620,11 +676,30 @@ def post_stats_batch(b: dict, u=Depends(reader)):
             except Exception:
                 pass
 
-    # 2. Fetch non-YouTube stats concurrently
+    # 2. Pre-fetch Facebook Page video_reels once per Page
+    fb_reels_cache: dict[str, list] = {}
+    if fb_accounts:
+        with httpx.Client(timeout=5) as fb_client:
+            for ext_id, acc_dict in fb_accounts.items():
+                try:
+                    tok = bearer(fb_client, acc_dict)
+                    vr = fb_client.get(
+                        f"{GRAPH}/{ext_id}/video_reels",
+                        params={
+                            "fields": "id,permalink_url,views,created_time,description,likes.summary(true),comments.summary(true)",
+                            "limit": 50,
+                        },
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    fb_reels_cache[ext_id] = vr.json().get("data") or [] if vr.status_code == 200 else []
+                except Exception:
+                    fb_reels_cache[ext_id] = []
+
+    # 3. Fetch non-YouTube stats concurrently using cached FB reels
     def _fetch_one(item):
         pid, prows = item
         with httpx.Client(timeout=4) as cl:
-            return pid, _fetch_post_stats_rows(cl, prows)
+            return pid, _fetch_post_stats_rows(cl, prows, fb_reels_cache=fb_reels_cache)
 
     if other_by_post:
         with ThreadPoolExecutor(max_workers=8) as pool:
