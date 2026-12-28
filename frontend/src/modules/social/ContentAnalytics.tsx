@@ -11,6 +11,12 @@ import {
   BarChart3,
   ExternalLink,
   X,
+  Eye,
+  Users,
+  Bookmark,
+  Heart,
+  MessageCircle,
+  Share2,
 } from "lucide-react";
 import { api } from "../../services/api";
 import {
@@ -599,28 +605,51 @@ export default function ContentAnalytics({
               }}
             >
               {[
-                { label: "Views", value: engagementTotals.views },
-                { label: "Reach", value: engagementTotals.reach },
-                { label: "Saves", value: engagementTotals.saves },
-                { label: "Likes", value: engagementTotals.likes },
-                { label: "Comments", value: engagementTotals.comments },
-                { label: "Shares", value: engagementTotals.shares },
-              ].map((m) => (
-                <div
-                  key={m.label}
-                  style={{
-                    padding: "12px 14px",
-                    borderRadius: "12px",
-                    background: "var(--bg, #faf8f5)",
-                    border: "1px solid rgba(28, 25, 23, 0.06)",
-                  }}
-                >
-                  <small style={{ opacity: 0.65, fontSize: "12px" }}>{m.label}</small>
-                  <div style={{ fontSize: "22px", fontWeight: 700, marginTop: "3px" }}>
-                    {m.value.toLocaleString()}
+                { label: "Views", value: engagementTotals.views, icon: Eye, color: "#0284c7", bg: "#e0f2fe" },
+                { label: "Reach", value: engagementTotals.reach, icon: Users, color: "#7c3aed", bg: "#ede9fe" },
+                { label: "Saves", value: engagementTotals.saves, icon: Bookmark, color: "#d97706", bg: "#fef3c7" },
+                { label: "Likes", value: engagementTotals.likes, icon: Heart, color: "#e11d48", bg: "#ffe4e6" },
+                { label: "Comments", value: engagementTotals.comments, icon: MessageCircle, color: "#059669", bg: "#d1fae5" },
+                { label: "Shares", value: engagementTotals.shares, icon: Share2, color: "#4f46e5", bg: "#e0e7ff" },
+              ].map((m) => {
+                const MetricIcon = m.icon;
+                return (
+                  <div
+                    key={m.label}
+                    style={{
+                      padding: "12px 14px",
+                      borderRadius: "12px",
+                      background: "var(--bg, #faf8f5)",
+                      border: "1px solid rgba(28, 25, 23, 0.06)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "6px",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                      <small style={{ opacity: 0.72, fontSize: "12px", fontWeight: 600 }}>{m.label}</small>
+                      <span
+                        style={{
+                          width: "24px",
+                          height: "24px",
+                          borderRadius: "7px",
+                          background: m.bg,
+                          color: m.color,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <MetricIcon size={13} />
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "22px", fontWeight: 700 }}>
+                      {m.value.toLocaleString()}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

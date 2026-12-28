@@ -13,11 +13,16 @@ import {
   FlaskConical,
   BarChart2,
   Eye,
+  Users,
+  Bookmark,
+  Heart,
+  MessageCircle,
+  Share2,
   Copy,
   Trash2,
   ExternalLink,
 } from "lucide-react";
-import type { Post, Scope, Workspace } from "../types";
+import type { Post, Scope, Workspace, Network } from "../types";
 import { MovePost, QuickTimes, timestamp, zone } from "../modules/social/Schedule";
 import { iso } from "../common/date";
 import { api } from "../services/api";
@@ -127,7 +132,7 @@ export default function CalendarPage({
     }
   };
   const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
-  const [hoveredPost, setHoveredPost] = useState<number | null>(null);
+  const [hoveredPost, setHoveredPost] = useState<string | null>(null);
   const [statsPost, setStatsPost] = useState<Post | null>(null);
   const [liveStats, setLiveStats] = useState<{
     views: number;
@@ -136,12 +141,28 @@ export default function CalendarPage({
     likes: number;
     comments: number;
     shares: number;
+    accounts?: Array<{
+      account_id: number;
+      account_name: string;
+      network: Network;
+      remote: string;
+      views: number;
+      reach: number;
+      saves: number;
+      likes: number;
+      comments: number;
+      shares: number;
+    }>;
   } | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
   useEffect(() => {
     if (!statsPost) {
       setLiveStats(null);
+      setStatsLoading(false);
       return;
     }
+    let cancelled = false;
+    setStatsLoading(true);
     api<{
       views: number;
       reach: number;
@@ -149,9 +170,28 @@ export default function CalendarPage({
       likes: number;
       comments: number;
       shares: number;
+      accounts?: Array<{
+        account_id: number;
+        account_name: string;
+        network: Network;
+        remote: string;
+        views: number;
+        reach: number;
+        saves: number;
+        likes: number;
+        comments: number;
+        shares: number;
+      }>;
     }>(`/posts/${statsPost.id}/stats`)
-      .then(setLiveStats)
-      .catch(() => setLiveStats(null));
+      .then((res) => {
+        if (!cancelled) setLiveStats(res);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveStats(null);
+      })
+      .finally(() => {
+        if (!cancelled) setStatsLoading(false);
+      });
 
     const needsResolve = statsPost.deliveries.some(
       (d) => d.remote && !/^https?:\/\//i.test(d.remote),
@@ -365,9 +405,23 @@ export default function CalendarPage({
   }, [view]);
   const byDay = useMemo(() => {
     const map: Record<string, Post[]> = {};
-    for (const p of posts) (map[dayKey(p)] ??= []).push(p);
+    for (const p of posts) {
+      const ds = p.deliveries || [];
+      if (ds.length > 1) {
+        for (const d of ds) {
+          const acc = w.accounts.find((a) => a.id === d.account);
+          if (scope.account && d.account !== scope.account) continue;
+          if (scope.company && (!acc || acc.company !== scope.company)) continue;
+          if (filters.network && acc?.network !== filters.network) continue;
+          if (filters.status && d.status !== filters.status) continue;
+          (map[dayKey(p)] ??= []).push({ ...p, deliveries: [d] });
+        }
+      } else {
+        (map[dayKey(p)] ??= []).push(p);
+      }
+    }
     return map;
-  }, [posts]);
+  }, [posts, scope.account, scope.company, filters.network, filters.status, w.accounts]);
   const group = w.companies.find((g) => g.id === scope.company),
     selected = w.accounts.find((a) => a.id === scope.account);
   const nfilters = Object.values(filters).filter(Boolean).length;
@@ -434,14 +488,15 @@ export default function CalendarPage({
     const ch = w.accounts.find((a) => a.id === p.deliveries[0]?.account);
     const folder = ch ? w.companies.find((c) => c.id === ch.company)?.name : "";
     const st = statusOf(p);
+    const cardKey = p.deliveries[0] ? `${p.id}-${p.deliveries[0].id}` : String(p.id);
     return (
       <div
-        key={p.id}
+        key={cardKey}
         style={{ position: "relative" }}
-        onMouseEnter={() => setHoveredPost(p.id)}
+        onMouseEnter={() => setHoveredPost(cardKey)}
         onMouseLeave={() => setHoveredPost(null)}
       >
-        {hoveredPost === p.id && (
+        {hoveredPost === cardKey && (
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
@@ -1286,37 +1341,140 @@ export default function CalendarPage({
                 {kinds[statsPost.kind]} · {clock(statsPost)}
               </div>
             </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(3, 1fr)",
-                gap: "10px",
-              }}
-            >
-              {[
-                { label: "Views", value: liveStats?.views ?? 0 },
-                { label: "Reach", value: liveStats?.reach ?? 0 },
-                { label: "Saves", value: liveStats?.saves ?? 0 },
-                { label: "Likes", value: liveStats?.likes ?? 0 },
-                { label: "Comments", value: liveStats?.comments ?? 0 },
-                { label: "Shares", value: liveStats?.shares ?? 0 },
-              ].map((m) => (
+            {(() => {
+              const renderMetricGrid = (s?: {
+                views: number;
+                reach: number;
+                saves: number;
+                likes: number;
+                comments: number;
+                shares: number;
+              } | null) => (
                 <div
-                  key={m.label}
                   style={{
-                    padding: "12px",
-                    borderRadius: "12px",
-                    border: "1px solid var(--line, #e2ddd5)",
-                    background: "var(--soft, #f8f6f2)",
+                    display: "grid",
+                    gridTemplateColumns: "repeat(3, 1fr)",
+                    gap: "10px",
                   }}
                 >
-                  <small style={{ opacity: 0.7 }}>{m.label}</small>
-                  <div style={{ fontSize: "20px", fontWeight: 700, marginTop: "4px" }}>
-                    {m.value}
-                  </div>
+                  {[
+                    { label: "Views", value: s?.views ?? 0, icon: Eye, color: "#0284c7", bg: "#e0f2fe" },
+                    { label: "Reach", value: s?.reach ?? 0, icon: Users, color: "#7c3aed", bg: "#ede9fe" },
+                    { label: "Saves", value: s?.saves ?? 0, icon: Bookmark, color: "#d97706", bg: "#fef3c7" },
+                    { label: "Likes", value: s?.likes ?? 0, icon: Heart, color: "#e11d48", bg: "#ffe4e6" },
+                    { label: "Comments", value: s?.comments ?? 0, icon: MessageCircle, color: "#059669", bg: "#d1fae5" },
+                    { label: "Shares", value: s?.shares ?? 0, icon: Share2, color: "#4f46e5", bg: "#e0e7ff" },
+                  ].map((m) => {
+                    const MetricIcon = m.icon;
+                    return (
+                      <div
+                        key={m.label}
+                        style={{
+                          padding: "12px 14px",
+                          borderRadius: "12px",
+                          border: "1px solid var(--line, #e2ddd5)",
+                          background: "var(--card, #ffffff)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "6px",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                          <small style={{ opacity: 0.72, fontWeight: 600 }}>{m.label}</small>
+                          <span
+                            style={{
+                              width: "24px",
+                              height: "24px",
+                              borderRadius: "7px",
+                              background: m.bg,
+                              color: m.color,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <MetricIcon size={13} />
+                          </span>
+                        </div>
+                        <div style={{ fontSize: "22px", fontWeight: 700, color: "var(--ink, #1c1917)", minHeight: "28px", display: "flex", alignItems: "center" }}>
+                          {statsLoading && !s ? (
+                            <span
+                              className="skeleton"
+                              style={{ display: "inline-block", width: "42px", height: "22px", borderRadius: "6px" }}
+                            />
+                          ) : (
+                            m.value.toLocaleString()
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
-            </div>
+              );
+
+              const loadedList =
+                liveStats?.accounts && liveStats.accounts.length > 0
+                  ? statsPost.deliveries.length
+                    ? liveStats.accounts.filter((acc) =>
+                        statsPost.deliveries.some((d) => d.account === acc.account_id),
+                      )
+                    : liveStats.accounts
+                  : null;
+
+              const placeholderList = statsPost.deliveries
+                .map((d) => {
+                  const acc = w.accounts.find((a) => a.id === d.account);
+                  if (!acc) return null;
+                  return {
+                    account_id: acc.id,
+                    account_name: acc.name,
+                    network: acc.network,
+                    remote: d.remote,
+                  };
+                })
+                .filter(Boolean) as Array<{
+                account_id: number;
+                account_name: string;
+                network: Network;
+                remote: string;
+              }>;
+
+              const list = loadedList && loadedList.length > 0 ? loadedList : placeholderList;
+
+              if (list.length > 0) {
+                return (
+                  <div className="stack" style={{ gap: "12px" }}>
+                    {list.map((acc) => (
+                      <div
+                        key={`${acc.account_id}-${acc.remote}`}
+                        style={{
+                          padding: "12px",
+                          borderRadius: "14px",
+                          border: "1px solid var(--line, #e2ddd5)",
+                          background: "var(--soft, #f8f6f2)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "10px",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                          <span className="inline" style={{ fontWeight: 700, fontSize: "13px" }}>
+                            <Net n={acc.network} />
+                            <span>{acc.account_name}</span>
+                          </span>
+                          <small style={{ opacity: 0.65, textTransform: "capitalize" }}>
+                            {acc.network === "x" ? "Threads" : acc.network}
+                          </small>
+                        </div>
+                        {renderMetricGrid(loadedList && loadedList.length > 0 ? (acc as typeof loadedList[number]) : null)}
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+              return renderMetricGrid(liveStats);
+            })()}
             {statsPost.deliveries.some((d) => d.remote) && (
               <div className="stack" style={{ gap: "8px" }}>
                 <small style={{ opacity: 0.7, fontWeight: 600 }}>Published Links & IDs</small>

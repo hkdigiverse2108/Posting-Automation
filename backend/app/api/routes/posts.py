@@ -594,7 +594,7 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
 def post_stats(i: int, u=Depends(reader)):
     with db() as c:
         rows = c.execute(
-            """SELECT d.remote, d.updated, p.caption, a.id, a.network, a.token, a.expires, a.external
+            """SELECT d.remote, d.updated, p.caption, a.id, a.name AS account_name, a.network, a.token, a.expires, a.external
                FROM deliveries d
                JOIN posts p ON p.id = d.post
                JOIN accounts a ON a.id = d.account
@@ -603,8 +603,21 @@ def post_stats(i: int, u=Depends(reader)):
         ).fetchall()
     import httpx
 
+    totals = {"views": 0, "reach": 0, "saves": 0, "likes": 0, "comments": 0, "shares": 0}
+    accounts = []
     with httpx.Client(timeout=10) as client:
-        return _fetch_post_stats_rows(client, rows)
+        for r in rows:
+            per = _fetch_post_stats_rows(client, [r])
+            for k in totals:
+                totals[k] += per.get(k, 0)
+            accounts.append({
+                "account_id": r["id"],
+                "account_name": r["account_name"],
+                "network": r["network"],
+                "remote": r["remote"],
+                **per,
+            })
+    return {**totals, "accounts": accounts}
 
 
 @router.post("/posts/stats/batch")
