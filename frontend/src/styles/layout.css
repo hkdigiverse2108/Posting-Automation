@@ -3,6 +3,53 @@
   grid-template-columns: auto minmax(0, 1fr);
   min-height: 100vh;
 }
+aside.classic-aside {
+  background: #f8f6f0;
+  border-right: 1px solid #dfdbd1;
+  display: flex;
+  flex-direction: column;
+  width: 238px;
+  padding: 26px 16px 15px;
+  height: 100dvh;
+  position: sticky;
+  top: 0;
+  overflow: auto;
+}
+aside.classic-aside .nav-rail {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-right: none;
+  background: transparent;
+  align-items: stretch;
+}
+aside.classic-aside .nav-rail .brand {
+  font-size: 25px;
+  gap: 10px;
+  margin-left: 7px;
+  margin-bottom: 0;
+}
+aside.classic-aside .nav-rail nav {
+  display: grid;
+  gap: 4px;
+  margin: 32px 0 18px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+aside.classic-aside .nav-rail .nav {
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  padding: 11px 14px;
+  font-size: 15px;
+  gap: 12px;
+  text-align: left;
+}
+aside.classic-aside .nav-rail .identity {
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 16px 4px 0;
+}
 aside {
   background: #f8f6f0;
   border-right: 1px solid #dfdbd1;

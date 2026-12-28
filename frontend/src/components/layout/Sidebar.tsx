@@ -69,7 +69,18 @@ export default function Sidebar({
   const { w, manage, owner, reload, notify } = useHub();
   const dragging = useRef<Account>();
   const [over, hover] = useState(0);
-  const [channelsOpen, setChannelsOpen] = useState(true);
+  const [channelsOpen, setChannelsOpen] = useState(() => {
+    try {
+      return localStorage.getItem("planner.channelsOpen") !== "false";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("planner.channelsOpen", String(channelsOpen));
+    } catch {}
+  }, [channelsOpen]);
   const [menuId, setMenuId] = useState<number | null>(null);
   useEffect(() => {
     if (menuId === null) return;
@@ -151,17 +162,37 @@ export default function Sidebar({
     [newPw, setNewPw] = useState(""),
     [confPw, setConfPw] = useState(""),
     [pwBusy, setPwBusy] = useState(false);
-  const [collapsed, toggle] = useState<number[]>([]),
+  const [collapsed, toggle] = useState<number[]>(() => {
+    try {
+      const saved = localStorage.getItem("planner.collapsedFolders");
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }),
     [search, set] = useState("");
+  useEffect(() => {
+    try {
+      localStorage.setItem("planner.collapsedFolders", JSON.stringify(collapsed));
+    } catch {}
+  }, [collapsed]);
   const filter = (company = 0, account = 0) => {
     setScope({ company, account });
     change(page === "media" ? "media" : "calendar");
   };
   const query = search.trim().toLowerCase();
+  const showChannelsPane = allowed.includes("calendar") && page === "calendar";
   return (
-    <aside>
+    <aside className={showChannelsPane ? "cal-aside" : "classic-aside"}>
       <div className="nav-rail">
-        <div className="bar" style={{ justifyContent: "center", width: "100%" }}>
+        <div
+          className="bar"
+          style={{
+            justifyContent: showChannelsPane ? "center" : "space-between",
+            width: "100%",
+          }}
+        >
           <Brand />
           <button className="icon mobile" aria-label="Close menu" onClick={close}>
             <X />
@@ -196,9 +227,11 @@ export default function Sidebar({
               cursor:
                 owner || user?.modules.includes("profile") ? "pointer" : "default",
               display: "flex",
-              flexDirection: "column",
+              flexDirection: showChannelsPane ? "column" : "row",
               alignItems: "center",
-              gap: "4px",
+              gap: showChannelsPane ? "4px" : "10px",
+              minWidth: 0,
+              flex: showChannelsPane ? undefined : 1,
             }}
             onClick={() => {
               if (!owner && !user?.modules.includes("profile")) return;
@@ -225,6 +258,12 @@ export default function Sidebar({
                 user?.name[0]
               )}
             </span>
+            {!showChannelsPane && (
+              <div className="grow truncate">
+                <b>{user?.name}</b>
+                <small>{owner ? "Administrator" : "Sub-admin"}</small>
+              </div>
+            )}
           </div>
           <button
             className="icon"
@@ -247,7 +286,7 @@ export default function Sidebar({
           </button>
         </div>
       </div>
-      {allowed.includes("calendar") && (
+      {showChannelsPane && (
         <div className={"channels-pane " + (channelsOpen ? "" : "collapsed")}>
           {!channelsOpen ? (
             <button
@@ -608,26 +647,32 @@ export default function Sidebar({
                     {owner && (
                       <>
                         <button
+                          type="button"
                           className="icon"
                           title="Brand default settings"
                           aria-label={"Settings for " + g.name}
-                          onClick={() =>
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRenameFolderModal(null);
                             setBrandSettingsModal({
                               id: g.id,
                               name: g.name,
                               settings: { ...(g.settings || {}) },
-                            })
-                          }
+                            });
+                          }}
                         >
                           <SlidersHorizontal size={14} />
                         </button>
                         <button
+                          type="button"
                           className="icon"
                           title="Rename folder"
                           aria-label={"Rename " + g.name}
-                          onClick={() =>
-                            setRenameFolderModal({ id: g.id, name: g.name })
-                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setBrandSettingsModal(null);
+                            setRenameFolderModal({ id: g.id, name: g.name });
+                          }}
                         >
                           <Pencil />
                         </button>
