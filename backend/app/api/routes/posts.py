@@ -199,48 +199,67 @@ def save(b, u, i=None):
                 ],
             )
         if i is None and b.thumbnail.startswith("data:image/") and ";base64," in b.thumbnail:
-            try:
-                import base64
-                import hashlib
-                import re as _re
-                import uuid
-                from app.api.routes.media import save_media_from_tmp
-                from app.core.config import MEDIA
-
-                head, b64 = b.thumbnail.split(";base64,", 1)
-                ctype = head.split(":", 1)[1].lower()
-                ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
-                raw_bytes = base64.b64decode(b64)
-                thumb_key = "thumb:" + hashlib.sha256(raw_bytes).hexdigest()[:32]
-                if not c.execute("SELECT 1 FROM media WHERE source_url=?", (thumb_key,)).fetchone():
-                    tid = uuid.uuid4().hex
-                    tmp = MEDIA / (tid + ".thumb.tmp")
-                    tmp.write_bytes(raw_bytes)
-                    try:
-                        first_acc = b.accounts[0] if b.accounts else 0
-                        comp_row = (
-                            c.execute("SELECT company FROM accounts WHERE id=?", (first_acc,)).fetchone()
-                            if first_acc
-                            else None
-                        )
-                        comp_id = comp_row["company"] if comp_row else 0
-                        safe_t = (_re.sub(r"[^a-zA-Z0-9._-]+", "_", b.title.strip()).strip("_") or "thumbnail")[:70] + "_thumb" + ext
-                        save_media_from_tmp(
-                            tmp,
-                            tid,
-                            safe_t,
-                            False,
-                            comp_id,
-                            first_acc,
-                            f"{b.title.strip()[:120]} (Thumbnail)",
-                            "image",
-                        )
-                        c.execute("UPDATE media SET source_url=? WHERE id=?", (thumb_key, tid))
-                    finally:
-                        tmp.unlink(missing_ok=True)
-            except Exception:
-                pass
+            _save_thumbnail_to_library(c, b.title, b.thumbnail, b.accounts[0] if b.accounts else 0)
         return {"id": ids[0], "ids": ids, "due": min(batches)[0]}
+
+
+def _save_thumbnail_to_library(c, title: str, thumbnail_data: str, first_acc: int):
+    if not (thumbnail_data.startswith("data:image/") and ";base64," in thumbnail_data):
+        return
+    try:
+        import base64
+        import hashlib
+        import re as _re
+        import uuid
+        from app.api.routes.media import save_media_from_tmp
+        from app.core.config import MEDIA
+
+        head, b64 = thumbnail_data.split(";base64,", 1)
+        ctype = head.split(":", 1)[1].lower()
+        ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
+        raw_bytes = base64.b64decode(b64)
+        thumb_key = "thumb:" + hashlib.sha256(raw_bytes).hexdigest()[:32]
+        if c.execute("SELECT 1 FROM media WHERE source_url=?", (thumb_key,)).fetchone():
+            return
+        tid = uuid.uuid4().hex
+        tmp = MEDIA / (tid + ".thumb.tmp")
+        tmp.write_bytes(raw_bytes)
+        try:
+            comp_row = (
+                c.execute("SELECT company FROM accounts WHERE id=?", (first_acc,)).fetchone()
+                if first_acc
+                else None
+            )
+            comp_id = comp_row["company"] if comp_row else 0
+            safe_t = (_re.sub(r"[^a-zA-Z0-9._-]+", "_", title.strip()).strip("_") or "thumbnail")[:70] + "_thumb" + ext
+            save_media_from_tmp(
+                tmp,
+                tid,
+                safe_t,
+                False,
+                comp_id,
+                first_acc,
+                f"{title.strip()[:120]} (Thumbnail)",
+                "image",
+            )
+            c.execute("UPDATE media SET source_url=? WHERE id=?", (thumb_key, tid))
+        finally:
+            tmp.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def backfill_post_thumbnails():
+    with db(True) as c:
+        rows = c.execute(
+            "SELECT id, title, thumbnail FROM posts WHERE thumbnail LIKE 'data:image/%;base64,%'"
+        ).fetchall()
+        for r in rows:
+            d = c.execute(
+                "SELECT account FROM deliveries WHERE post=? ORDER BY id LIMIT 1",
+                (r["id"],),
+            ).fetchone()
+            _save_thumbnail_to_library(c, r["title"] or "Thumbnail", r["thumbnail"], d["account"] if d else 0)
 
 
 class Move(BaseModel):

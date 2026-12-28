@@ -16,6 +16,7 @@ async def lifespan(app):
     with db() as c:
         ensure_indexes()
         hydrate_sqlite_from_mongo(c)
+    posts.backfill_post_thumbnails()
     with db() as c:
         sync_all_to_mongo(c)
     stop = start_workers()
