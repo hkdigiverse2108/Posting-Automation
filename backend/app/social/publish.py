@@ -23,10 +23,11 @@ def _decode_thumb(p):
     return ctype, base64.b64decode(b64)
 
 
-def upload_url(url, domain):
+def upload_url(url, *domains):
     parsed = urlsplit(url)
-    if parsed.scheme != "https" or not (
-        parsed.hostname == domain or (parsed.hostname or "").endswith("." + domain)
+    if parsed.scheme != "https" or not any(
+        parsed.hostname == d or (parsed.hostname or "").endswith("." + d)
+        for d in domains
     ):
         raise ProviderError("Unexpected upload host.")
     return url
@@ -63,14 +64,17 @@ def instagram(c, a, p, m, t):
                 c.get(
                     ig_graph + "/" + cid,
                     headers=h,
-                    params={"fields": "status_code,status"},
+                    params={"fields": "status_code,status,video_status"},
                 )
             ).json()
             state = data.get("status_code")
             if state == "FINISHED":
                 return
             if state in ("ERROR", "EXPIRED"):
-                detail = str(data.get("status") or "").strip()
+                parts = [str(data.get("status") or "").strip()]
+                if data.get("video_status"):
+                    parts.append(json.dumps(data["video_status"]))
+                detail = " | ".join(x for x in parts if x)
                 raise ProviderError(
                     f"Processing failed: {detail}"
                     if detail
@@ -120,8 +124,38 @@ def instagram(c, a, p, m, t):
                     )
                 if _decode_thumb(p):
                     options["cover_url"] = signed_post_thumbnail(p["id"])
-        container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
-        wait_container(container)
+                else:
+                    options["thumb_offset"] = "0"
+        try:
+            container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
+            wait_container(container)
+        except ProviderError:
+            if not (video and p["kind"] != "story"):
+                raise
+            resumable_opts = {k: v for k, v in options.items() if k != "video_url"}
+            resumable_opts["upload_type"] = "resumable"
+            init_ig = check(c.post(root + "/media", headers=h, data=resumable_opts)).json()
+            container = init_ig["id"]
+            up_uri = upload_url(
+                init_ig.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{container}",
+                "facebook.com",
+                "instagram.com",
+            )
+            with path(m).open("rb") as f:
+                check(
+                    c.post(
+                        up_uri,
+                        content=f,
+                        headers={
+                            "Authorization": "OAuth " + t,
+                            "offset": "0",
+                            "file_size": str(m["size"]),
+                            "Content-Length": str(m["size"]),
+                            "Content-Type": "application/octet-stream",
+                        },
+                    )
+                )
+            wait_container(container)
 
     remote = check(
         c.post(root + "/media_publish", headers=h, data={"creation_id": container})
