@@ -933,7 +933,7 @@ export default function Sidebar({
           )}
         </div>
       )}
-      {(profileModal || folderModal || renameFolderModal || moveModal || renameModal || groupModal || deleteModal) &&
+      {(profileModal || folderModal || renameFolderModal || brandSettingsModal || moveModal || renameModal || groupModal || deleteModal) &&
         createPortal(
           <>
             {profileModal && (
