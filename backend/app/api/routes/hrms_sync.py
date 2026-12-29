@@ -349,24 +349,62 @@ class HrmsPrepareRequest(BaseModel):
     thumbnail_url: str = ""
 
 
+def _norm_brand(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
+
+
+def _match_company_id(c, project_name: str) -> int:
+    from difflib import SequenceMatcher
+
+    brand_name = (project_name or "").strip()[:120]
+    if not brand_name:
+        return 0
+    clean_brand = re.sub(
+        r"\s*-\s*(?:creative|marketing)$", "", brand_name, flags=re.I
+    ).strip()
+    for candidate in (brand_name, clean_brand):
+        if candidate:
+            row = c.execute(
+                "SELECT id FROM companies WHERE id>0 AND fold(name)=fold(?)",
+                (candidate,),
+            ).fetchone()
+            if row:
+                return row[0]
+
+    target_norm = _norm_brand(clean_brand or brand_name)
+    if not target_norm:
+        return 0
+    companies = c.execute("SELECT id, name FROM companies WHERE id>0").fetchall()
+    # 1. Exact normalized match
+    for r in companies:
+        if _norm_brand(r["name"]) == target_norm:
+            return r["id"]
+    # 2. Prefix / substring match (prefer longest matching company name)
+    prefix_matches = []
+    for r in companies:
+        cn = _norm_brand(r["name"])
+        if len(cn) >= 3 and (target_norm.startswith(cn) or cn.startswith(target_norm) or cn in target_norm):
+            prefix_matches.append((len(cn), r["id"]))
+    if prefix_matches:
+        prefix_matches.sort(reverse=True)
+        return prefix_matches[0][1]
+    # 3. Fuzzy match (e.g. AhamVeda vs Ahem Veda)
+    best_score, best_id = 0.0, 0
+    for r in companies:
+        cn = _norm_brand(r["name"])
+        if not cn:
+            continue
+        score = SequenceMatcher(None, target_norm, cn).ratio()
+        if score > best_score:
+            best_score, best_id = score, r["id"]
+    return best_id if best_score >= 0.80 else 0
+
+
 @router.post("/hrms/prepare")
 def prepare_from_hrms(b: HrmsPrepareRequest, u=Depends(editor)):
     base, _ = _hrms_config()
     with db() as c:
-        brand_name = (b.project_name or "").strip()[:80]
-        clean_brand = re.sub(
-            r"\s*-\s*(?:creative|marketing)$", "", brand_name, flags=re.I
-        ).strip()
-        row = None
-        for candidate in (brand_name, clean_brand):
-            if candidate:
-                row = c.execute(
-                    "SELECT id FROM companies WHERE id>0 AND fold(name)=fold(?)",
-                    (candidate,),
-                ).fetchone()
-                if row:
-                    break
-        company_id = row[0] if row else 0
+        company_id = _match_company_id(c, b.project_name)
 
     ct = (b.content_type or "Post").strip().lower()
     mapped_kind: Literal["image", "reel", "story", "video", "text"]
