@@ -90,6 +90,12 @@ def _dedupe_hashtags(text: str) -> str:
 
 def _sanitize_caption(text: str, max_chars: int) -> str:
     cleaned = _dedupe_hashtags(str(text or "").strip())
+    # Ensure 3 vertical dots (.\n.\n.) sit between (...) metatags and #hashtags
+    m = re.search(r"(\([^)\n]{10,}\))\s*(?:\.\s*){0,3}\n*\s*(#\S+.*)$", cleaned, flags=re.S)
+    if m and max_chars > 500:
+        prefix = cleaned[: m.start(1)] + m.group(1).rstrip()
+        tags = m.group(2).strip()
+        cleaned = f"{prefix}\n.\n.\n.\n{tags}"
     if len(cleaned) > max_chars:
         cleaned = cleaned[: max_chars - 1].rstrip() + "…"
     return cleaned
@@ -156,7 +162,8 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         "  2) Body: 2 to 3 short, easy-to-read lines or bullet points explaining the value/story shown across the media.\n"
         "  3) Call-To-Action (CTA): Engaging question or save/share/comment prompt.\n"
         "  4) Metatags: At least 10 relevant SEO metatags/keywords in parentheses on its own line, e.g. (keyword 1, keyword 2, ..., keyword 10).\n"
-        "  5) Hashtags: At least 5 relevant #hashtags separated by spaces at the very bottom.\n"
+        "  5) Separator: Put 3 vertical dots on separate lines right below the metatags (\\n.\\n.\\n.).\n"
+        "  6) Hashtags: At least 5 relevant #hashtags separated by spaces right below the 3 dots at the very bottom.\n"
         "- BOTH the >= 10 metatags AND >= 5 hashtags MUST be included for EVERY platform (Instagram, Facebook, LinkedIn, YouTube, AND Threads/X — for Threads keep body concise so total length stays <= 500 chars).\n"
         "- Make the caption rich and specific to what is actually shown in the media (never generic filler like 'check out this video').\n"
         "- Never invent prices, discounts, or @mentions.\n"
