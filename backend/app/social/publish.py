@@ -129,33 +129,36 @@ def instagram(c, a, p, m, t):
         try:
             container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
             wait_container(container)
-        except ProviderError:
-            if not (video and p["kind"] != "story"):
+        except ProviderError as first_err:
+            if not (video and p["kind"] != "story" and not t.startswith("IG")):
                 raise
-            resumable_opts = {k: v for k, v in options.items() if k != "video_url"}
-            resumable_opts["upload_type"] = "resumable"
-            init_ig = check(c.post(root + "/media", headers=h, data=resumable_opts)).json()
-            container = init_ig["id"]
-            up_uri = upload_url(
-                init_ig.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{container}",
-                "facebook.com",
-                "instagram.com",
-            )
-            with path(m).open("rb") as f:
-                check(
-                    c.post(
-                        up_uri,
-                        content=f,
-                        headers={
-                            "Authorization": "OAuth " + t,
-                            "offset": "0",
-                            "file_size": str(m["size"]),
-                            "Content-Length": str(m["size"]),
-                            "Content-Type": "application/octet-stream",
-                        },
-                    )
+            try:
+                resumable_opts = {k: v for k, v in options.items() if k != "video_url"}
+                resumable_opts["upload_type"] = "resumable"
+                init_ig = check(c.post(root + "/media", headers=h, data=resumable_opts)).json()
+                container = init_ig["id"]
+                up_uri = upload_url(
+                    init_ig.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{container}",
+                    "facebook.com",
+                    "instagram.com",
                 )
-            wait_container(container)
+                with path(m).open("rb") as f:
+                    check(
+                        c.post(
+                            up_uri,
+                            content=f,
+                            headers={
+                                "Authorization": "OAuth " + t,
+                                "offset": "0",
+                                "file_size": str(m["size"]),
+                                "Content-Length": str(m["size"]),
+                                "Content-Type": "application/octet-stream",
+                            },
+                        )
+                    )
+                wait_container(container)
+            except Exception:
+                raise first_err
 
     remote = check(
         c.post(root + "/media_publish", headers=h, data={"creation_id": container})

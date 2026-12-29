@@ -46,7 +46,8 @@ def asset(i: str, ticket: str):
             raise ValueError
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(403, "Link expired")
-    return FileResponse(path(fetch(i)))
+    m = fetch(i)
+    return FileResponse(path(m), media_type="video/mp4" if m["video"] else "image/jpeg")
 
 
 @router.get("/media/{i}")

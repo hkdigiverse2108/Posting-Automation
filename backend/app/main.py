@@ -47,7 +47,11 @@ async def guard(req: Request, call_next):
     response.headers.update(
         {
             "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, no-store",
+            "Cache-Control": (
+                "public, max-age=3600"
+                if req.url.path.startswith("/assets/")
+                else "private, no-store"
+            ),
             "Referrer-Policy": "no-referrer",
         }
     )
