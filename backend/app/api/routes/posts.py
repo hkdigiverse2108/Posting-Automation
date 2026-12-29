@@ -36,6 +36,8 @@ class Post(BaseModel):
     media_ids: list[str] = []
     settings: dict[int, dict] = Field(default_factory=dict)
     hrms_content_id: str = ""
+    also_story: bool = False
+    story_slides: Literal["first", "all"] = "first"
     action: Literal["draft", "schedule", "now"]
     revision: int = 0
 
@@ -201,6 +203,57 @@ def save(b, u, i=None):
                     for a in destinations
                 ],
             )
+        if b.also_story and b.kind != "story" and b.media:
+            story_accs = [
+                c.execute("SELECT * FROM accounts WHERE id=?", (acc_id,)).fetchone()
+                for acc_id in b.accounts
+            ]
+            story_accs = [a for a in story_accs if a and a["network"] in ("instagram", "facebook")]
+            if story_accs:
+                story_media_ids = (
+                    list(dict.fromkeys(b.media_ids[:10]))
+                    if b.story_slides == "all" and b.media_ids
+                    else [b.media]
+                )
+                for slide_idx, sm_id in enumerate(story_media_ids):
+                    sm_row = c.execute("SELECT * FROM media WHERE id=?", (sm_id,)).fetchone()
+                    if not sm_row:
+                        continue
+                    story_batches: dict[int, list[int]] = {}
+                    for sa in story_accs:
+                        ov = b.overrides.get(sa["id"])
+                        s_when = now() if b.action == "now" else ((ov.due if ov and ov.due else None) or b.due)
+                        s_check = b.model_copy(
+                            update={"kind": "story", "media": sm_id, "caption": "", "due": s_when}
+                        )
+                        validate(s_check, sm_row, sa)
+                        story_batches.setdefault(s_when, []).append(sa["id"])
+                    slide_suffix = f" #{slide_idx + 1}" if len(story_media_ids) > 1 else ""
+                    for s_when, s_dests in sorted(story_batches.items()):
+                        sp_id = c.execute(
+                            "INSERT INTO posts(title,caption,kind,media,due,privacy,kids,thumbnail,media_ids,settings,owner,hrms_content_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (
+                                f"{b.title.strip()[:85]} (Story{slide_suffix})",
+                                "",
+                                "story",
+                                sm_id,
+                                s_when,
+                                "private",
+                                0,
+                                "",
+                                "[]",
+                                "{}",
+                                u["id"],
+                                "",
+                            ),
+                        ).lastrowid
+                        c.executemany(
+                            "INSERT INTO deliveries(post,account,status,updated) VALUES(?,?,?,?)",
+                            [
+                                (sp_id, a_id, "draft" if draft else "scheduled", now())
+                                for a_id in s_dests
+                            ],
+                        )
     if i is None and thumb_db:
         _save_thumbnail_to_library(b.title, thumb_db, b.accounts[0] if b.accounts else 0)
     return {"id": ids[0], "ids": ids, "due": min(batches)[0]}

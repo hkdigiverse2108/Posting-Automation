@@ -145,6 +145,8 @@ export default function Composer({
     [previewIdx, setPreviewIdx] = useState(0),
     [dragIdx, setDragIdx] = useState<number | null>(null),
     [rightTab, setRightTab] = useState<"preview" | "thumbnail">("preview"),
+    [alsoStory, setAlsoStory] = useState(false),
+    [storySlides, setStorySlides] = useState<"first" | "all">("first"),
     [aiBusy, setAiBusy] = useState(false);
   const [ids, setIds] = useState<number[]>(
     p
@@ -403,6 +405,8 @@ export default function Composer({
           thumbnail,
           media_ids: media ? [media.id, ...extraMedia.map((x) => x.id)] : [],
           settings: accountSettings,
+          also_story: alsoStory,
+          story_slides: storySlides,
           hrms_content_id: entry.hrms_content_id || "",
           action,
           due,
@@ -1707,6 +1711,83 @@ export default function Composer({
                     : "MP4 · H.264 / AAC"}{" "}
                 · {w.limit} MB max
               </small>
+              {kind !== "story" &&
+                media &&
+                accounts.some(
+                  (a) => a.network === "instagram" || a.network === "facebook",
+                ) && (
+                  <div
+                    className="stack"
+                    style={{
+                      gap: "6px",
+                      marginTop: "8px",
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      background: "rgba(245, 184, 65, 0.12)",
+                      border: "1px solid rgba(245, 184, 65, 0.35)",
+                    }}
+                  >
+                    <label
+                      className="row"
+                      style={{
+                        gap: "8px",
+                        alignItems: "center",
+                        cursor:
+                          media.video && media.duration > 60
+                            ? "not-allowed"
+                            : "pointer",
+                        fontWeight: 600,
+                        fontSize: "13px",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={alsoStory}
+                        disabled={Boolean(media.video && media.duration > 60)}
+                        onChange={(e) => setAlsoStory(e.target.checked)}
+                        style={{ width: "16px", height: "16px", margin: 0 }}
+                      />
+                      <span>
+                        Also post as Story (Instagram & Facebook)
+                      </span>
+                    </label>
+                    {media.video && media.duration > 60 ? (
+                      <small style={{ color: "#b45309" }}>
+                        Video is {Math.round(media.duration)}s — Meta Stories
+                        allow up to 60s only.
+                      </small>
+                    ) : alsoStory && kind === "image" && extraMedia.length > 0 ? (
+                      <div className="row" style={{ gap: "10px", fontSize: "12px" }}>
+                        <label className="row" style={{ gap: "4px", cursor: "pointer" }}>
+                          <input
+                            type="radio"
+                            name="storySlides"
+                            checked={storySlides === "first"}
+                            onChange={() => setStorySlides("first")}
+                          />
+                          <span>1st slide only</span>
+                        </label>
+                        <label className="row" style={{ gap: "4px", cursor: "pointer" }}>
+                          <input
+                            type="radio"
+                            name="storySlides"
+                            checked={storySlides === "all"}
+                            onChange={() => setStorySlides("all")}
+                          />
+                          <span>
+                            All {1 + extraMedia.length} slides as Stories
+                          </span>
+                        </label>
+                      </div>
+                    ) : alsoStory ? (
+                      <small style={{ opacity: 0.78 }}>
+                        Same {media.video ? "video" : "image"} will also be{" "}
+                        {withTimes ? "scheduled" : "posted"} as Story on your
+                        selected Instagram & Facebook accounts.
+                      </small>
+                    ) : null}
+                  </div>
+                )}
             </div>
           )}
           <label>
