@@ -75,17 +75,18 @@ PLATFORM_CAPTION_PROFILES["x"] = PLATFORM_CAPTION_PROFILES["threads"]
 
 
 def _dedupe_hashtags(text: str) -> str:
-    """Remove case-insensitive duplicate hashtags while preserving order."""
+    """Lowercase all hashtags and remove duplicates while preserving order."""
     seen: set[str] = set()
-    out: list[str] = []
-    for token in text.split(" "):
-        if token.startswith("#") and len(token) > 1:
-            key = token.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-        out.append(token)
-    return " ".join(out).strip()
+
+    def _repl(match: re.Match) -> str:
+        tag = "#" + match.group(1).lower()
+        if tag in seen:
+            return ""
+        seen.add(tag)
+        return tag
+
+    cleaned = re.sub(r"#([A-Za-z0-9_]+)", _repl, text)
+    return re.sub(r" {2,}", " ", cleaned).strip()
 
 
 def _sanitize_caption(text: str, max_chars: int) -> str:
