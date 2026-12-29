@@ -64,17 +64,14 @@ def instagram(c, a, p, m, t):
                 c.get(
                     ig_graph + "/" + cid,
                     headers=h,
-                    params={"fields": "status_code,status,video_status"},
+                    params={"fields": "status_code,status"},
                 )
             ).json()
             state = data.get("status_code")
             if state == "FINISHED":
                 return
             if state in ("ERROR", "EXPIRED"):
-                parts = [str(data.get("status") or "").strip()]
-                if data.get("video_status"):
-                    parts.append(json.dumps(data["video_status"]))
-                detail = " | ".join(x for x in parts if x)
+                detail = str(data.get("status") or "").strip()
                 raise ProviderError(
                     f"Processing failed: {detail}"
                     if detail
