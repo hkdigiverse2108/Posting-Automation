@@ -319,6 +319,9 @@ export default function Composer({
   const yt = accounts.some((a) => a.network === "youtube");
   const withTimes = accounts.some((a) => custom[a.id]?.when !== undefined);
   const [limitsOpen, setLimitsOpen] = useState(false);
+  const [storyStats, setStoryStats] = useState<
+    Record<number, { loading?: boolean; metrics?: Record<string, number>; note?: string }>
+  >({});
   const platformLimits: Record<string, number> = {
     x: 500,
     linkedin: 3000,
@@ -482,7 +485,70 @@ export default function Composer({
               </div>
               <State s={d.status} />
             </div>
-            {d.remote && <small>Provider ID · {d.remote}</small>}
+            {d.remote && (
+              <div className="row" style={{ gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                <small style={{ wordBreak: "break-all" }}>
+                  {d.remote.startsWith("http") ? d.remote : `Provider ID · ${d.remote}`}
+                </small>
+                {d.remote.startsWith("http") && (
+                  <a
+                    href={d.remote}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="chip"
+                    style={{ fontSize: "12px", textDecoration: "none" }}
+                  >
+                    {kind === "story" ? "View Story" : "Open"}
+                  </a>
+                )}
+                {kind === "story" &&
+                  ["published", "submitted"].includes(d.status) &&
+                  a.network === "instagram" && (
+                    <button
+                      type="button"
+                      className="chip"
+                      style={{ fontSize: "12px" }}
+                      disabled={storyStats[d.id]?.loading}
+                      onClick={async () => {
+                        setStoryStats((prev) => ({ ...prev, [d.id]: { loading: true } }));
+                        try {
+                          const res = await api<{
+                            available: boolean;
+                            metrics?: Record<string, number>;
+                            note?: string;
+                          }>(`/deliveries/${d.id}/story-insights`);
+                          setStoryStats((prev) => ({
+                            ...prev,
+                            [d.id]: {
+                              metrics: res.available ? res.metrics : undefined,
+                              note: res.note,
+                            },
+                          }));
+                        } catch (x) {
+                          setStoryStats((prev) => ({
+                            ...prev,
+                            [d.id]: { note: (x as Error).message },
+                          }));
+                        }
+                      }}
+                    >
+                      {storyStats[d.id]?.loading ? "Loading…" : "Story Insights"}
+                    </button>
+                  )}
+              </div>
+            )}
+            {storyStats[d.id]?.metrics && (
+              <div className="row" style={{ gap: "8px", flexWrap: "wrap", marginTop: "4px" }}>
+                {Object.entries(storyStats[d.id].metrics || {}).map(([k, v]) => (
+                  <span key={k} className="chip" style={{ fontSize: "11.5px" }}>
+                    {k}: <b>{v}</b>
+                  </span>
+                ))}
+              </div>
+            )}
+            {storyStats[d.id]?.note && !storyStats[d.id]?.metrics && (
+              <small style={{ opacity: 0.75 }}>{storyStats[d.id].note}</small>
+            )}
             {d.error && <p className="err">{d.error}</p>}
             {edit && ["failed", "review"].includes(d.status) && (
               <button

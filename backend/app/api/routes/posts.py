@@ -618,6 +618,91 @@ def retry(i: int, u=Depends(editor)):
     cache_bump("posts:v")
 
 
+@router.get("/deliveries/{i}/story-insights")
+def story_insights(i: int, u=Depends(reader)):
+    import re
+    import httpx
+    from app.core.config import GRAPH
+    from app.social.oauth import bearer
+
+    with db() as c:
+        row = c.execute(
+            """SELECT d.*, p.kind, a.network, a.external, a.token, a.sandbox
+               FROM deliveries d
+               JOIN posts p ON p.id=d.post
+               JOIN accounts a ON a.id=d.account
+               WHERE d.id=?""",
+            (i,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Delivery not found")
+    if row["kind"] != "story":
+        raise HTTPException(422, "Story insights are only available for stories.")
+    remote = str(row["remote"] or "").strip()
+    if not remote or row["sandbox"]:
+        return {"available": False, "note": "No live story ID available yet."}
+
+    net = row["network"]
+    metrics_out: dict[str, int] = {}
+    note = ""
+    try:
+        with httpx.Client(timeout=httpx.Timeout(12, connect=5)) as client:
+            tok = bearer(client, dict(row))
+            if net == "instagram":
+                ig_graph = GRAPH.replace("graph.facebook.com", "graph.instagram.com") if tok.startswith("IG") else GRAPH
+                story_id = ""
+                m_id = re.search(r"/stories/[^/]+/(\d+)", remote)
+                if m_id:
+                    story_id = m_id.group(1)
+                elif remote.isdigit():
+                    story_id = remote
+                else:
+                    # Try matching permalink in active stories
+                    try:
+                        st_res = client.get(
+                            f"{ig_graph}/{row['external']}/stories",
+                            params={"fields": "id,permalink"},
+                            headers={"Authorization": "Bearer " + tok},
+                        )
+                        if st_res.status_code == 200:
+                            for st in st_res.json().get("data") or []:
+                                if st.get("permalink") == remote:
+                                    story_id = str(st.get("id") or "")
+                                    break
+                    except Exception:
+                        pass
+                if not story_id:
+                    return {"available": False, "note": "Story ID not found or story has expired (24h limit)."}
+                for metric_list in ("views,reach,replies,exits,follows", "reach,impressions,replies,exits"):
+                    ins = client.get(
+                        f"{ig_graph}/{story_id}/insights",
+                        params={"metric": metric_list},
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    if ins.status_code == 200:
+                        for item in ins.json().get("data") or []:
+                            vals = item.get("values") or []
+                            val = int(vals[0].get("value", 0)) if vals and isinstance(vals[0].get("value"), (int, float)) else 0
+                            metrics_out[item.get("name", "")] = val
+                        return {"available": True, "metrics": metrics_out}
+                    err_msg = ""
+                    try:
+                        err_msg = (ins.json().get("error") or {}).get("message") or ""
+                    except Exception:
+                        pass
+                    if err_msg:
+                        note = err_msg
+                return {"available": False, "note": note or "Story insights unavailable (requires >= 5 viewers and within 24h)."}
+            elif net == "facebook":
+                return {
+                    "available": False,
+                    "note": "Facebook Page Stories are ephemeral (24h); use View Story to inspect on Facebook.",
+                }
+    except Exception as exc:
+        return {"available": False, "note": str(exc)}
+    return {"available": False, "note": "Insights not supported for this network."}
+
+
 @router.post("/ai/captions")
 def generate_ai_captions(b: dict, u=Depends(reader)):
     from app.social.ai_captions import generate_platform_captions

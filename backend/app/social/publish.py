@@ -165,6 +165,15 @@ def instagram(c, a, p, m, t):
             return "published", perma
     except Exception:
         pass
+    if p["kind"] == "story":
+        try:
+            uname = check(
+                c.get(ig_graph + "/" + a["external"], headers=h, params={"fields": "username"})
+            ).json().get("username")
+            if uname:
+                return "published", f"https://www.instagram.com/stories/{uname}/{remote}/"
+        except Exception:
+            pass
     return "published", remote
 
 
@@ -218,7 +227,11 @@ def facebook(c, a, p, m, t):
     if not m["video"]:
         if story:
             photo = post("photos", published="false", url=signed(m["id"]))["id"]
-            return "submitted", post("photo_stories", photo_id=photo)["post_id"]
+            sid = post("photo_stories", photo_id=photo)["post_id"]
+            surl = with_permalink(sid)
+            if not str(surl).startswith("http"):
+                surl = f"https://www.facebook.com/stories/{a['external']}/"
+            return "submitted", surl
         result = post("photos", url=signed(m["id"]), message=p["caption"])
         return "published", with_permalink(result.get("post_id") or result["id"])
     def apply_fb_thumb(video_id: str):
@@ -272,7 +285,12 @@ def facebook(c, a, p, m, t):
     if not story:
         apply_fb_thumb(video)
     rid = result.get("post_id", video)
-    return "submitted", rid if story else with_permalink(rid)
+    if story:
+        surl = with_permalink(rid)
+        if not str(surl).startswith("http"):
+            surl = f"https://www.facebook.com/stories/{a['external']}/"
+        return "submitted", surl
+    return "submitted", with_permalink(rid)
 
 
 def linkedin(c, a, p, m, t):
@@ -538,6 +556,8 @@ def build_release_url(network: str, remote: str, kind: str = "") -> str:
         if "_" in remote:
             pid, post_id = remote.split("_", 1)
             return f"https://www.facebook.com/{pid}/posts/{post_id}"
+        if kind == "story":
+            return f"https://www.facebook.com/stories/{remote}/"
         if kind == "reel":
             return f"https://www.facebook.com/reel/{remote}"
         if kind == "video":
