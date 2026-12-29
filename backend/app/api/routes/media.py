@@ -7,7 +7,7 @@ from typing import Literal
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from PIL import Image, ImageOps
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
 from app.api.deps import editor, reader
 from app.core.config import MAX_MB, MEDIA, SECRET, SITE
@@ -27,11 +27,82 @@ def thumb(i):
     return MEDIA / (i + ".thumb.jpg")
 
 
-def signed(i):
+def story_fitted_path(m) -> Path:
+    src = path(m)
+    w, h = int(m.get("width") or 0), int(m.get("height") or 0)
+    if w > 0 and h > 0 and 0.52 <= (w / h) <= 0.60:
+        return src
+    if not m["video"]:
+        dest = MEDIA / (m["id"] + ".story.jpg")
+        if dest.is_file():
+            return dest
+        try:
+            with Image.open(src) as raw_img:
+                img = ImageOps.exif_transpose(raw_img).convert("RGB")
+                bg = ImageOps.fit(img, (1080, 1920), method=Image.Resampling.LANCZOS)
+                bg = bg.filter(ImageFilter.GaussianBlur(radius=38))
+                bg = ImageEnhance.Brightness(bg).enhance(0.58)
+                fg = ImageOps.contain(img, (1040, 1760), method=Image.Resampling.LANCZOS)
+                x = (1080 - fg.width) // 2
+                y = (1920 - fg.height) // 2
+                bg.paste(fg, (x, y))
+                bg.save(dest, format="JPEG", quality=92)
+            return dest
+        except Exception:
+            return src
+    dest = MEDIA / (m["id"] + ".story.mp4")
+    if dest.is_file():
+        return dest
+    tmp_out = MEDIA / (m["id"] + ".story.tmp.mp4")
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(src),
+                "-filter_complex",
+                "[0:v]split[a][b];"
+                "[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=35,eq=brightness=-0.12[bg];"
+                "[b]scale=1040:1760:force_original_aspect_ratio=decrease[fg];"
+                "[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]",
+                "-map",
+                "[v]",
+                "-map",
+                "0:a?",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "22",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                "-y",
+                str(tmp_out),
+            ],
+            timeout=180,
+            capture_output=True,
+            check=True,
+        )
+        tmp_out.replace(dest)
+        return dest
+    except Exception:
+        tmp_out.unlink(missing_ok=True)
+        return src
+
+
+def signed(i, story: bool = False):
     m = fetch(i)
     ext = ".mp4" if m["video"] else ".jpg"
     ticket = jwt.encode({"asset": i, "exp": now() + 7200}, SECRET, algorithm="HS256")
-    return SITE + "/api/assets/" + i + ext + "?ticket=" + ticket
+    suffix = "&story=1" if story else ""
+    return SITE + "/api/assets/" + i + ext + "?ticket=" + ticket + suffix
 
 
 def fetch(i):
@@ -42,7 +113,7 @@ def fetch(i):
 
 
 @router.api_route("/assets/{i}", methods=["GET", "HEAD"])
-def asset(i: str, ticket: str):
+def asset(i: str, ticket: str, story: int = 0):
     clean_i = i.rsplit(".", 1)[0] if "." in i else i
     try:
         if jwt.decode(ticket, SECRET, algorithms=["HS256"])["asset"] != clean_i:
@@ -50,7 +121,8 @@ def asset(i: str, ticket: str):
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(403, "Link expired")
     m = fetch(clean_i)
-    return FileResponse(path(m), media_type="video/mp4" if m["video"] else "image/jpeg")
+    file_path = story_fitted_path(m) if story else path(m)
+    return FileResponse(file_path, media_type="video/mp4" if m["video"] else "image/jpeg")
 
 
 @router.get("/media/{i}")

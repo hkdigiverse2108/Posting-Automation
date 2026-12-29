@@ -7,7 +7,7 @@ import re
 import time
 from urllib.parse import quote, urlsplit
 
-from app.api.routes.media import path, signed
+from app.api.routes.media import path, signed, story_fitted_path
 from app.api.routes.posts import signed_post_thumbnail
 from app.core.config import GRAPH, LI_VERSION
 from app.social import ProviderError, check
@@ -103,8 +103,9 @@ def instagram(c, a, p, m, t):
         wait_container(container)
     else:
         video = m["video"]
-        options = {"video_url" if video else "image_url": signed(m["id"])}
-        if p["kind"] == "story":
+        is_story = p["kind"] == "story"
+        options = {"video_url" if video else "image_url": signed(m["id"], story=is_story)}
+        if is_story:
             options["media_type"] = "STORIES"
         else:
             options["caption"] = p["caption"]
@@ -226,7 +227,7 @@ def facebook(c, a, p, m, t):
         return "published", with_permalink(post("feed", **feed_kw)["id"])
     if not m["video"]:
         if story:
-            photo = post("photos", published="false", url=signed(m["id"]))["id"]
+            photo = post("photos", published="false", url=signed(m["id"], story=True))["id"]
             sid = post("photo_stories", photo_id=photo)["post_id"]
             surl = with_permalink(sid)
             if not str(surl).startswith("http"):
@@ -262,7 +263,9 @@ def facebook(c, a, p, m, t):
     edge = "video_stories" if story else "video_reels"
     init = post(edge, upload_phase="start")
     video = init["video_id"]
-    with path(m).open("rb") as f:
+    vid_file = story_fitted_path(m) if story else path(m)
+    vid_size = vid_file.stat().st_size
+    with vid_file.open("rb") as f:
         r = check(
             c.post(
                 upload_url(init["upload_url"], "facebook.com"),
@@ -270,8 +273,8 @@ def facebook(c, a, p, m, t):
                 headers={
                     "Authorization": "OAuth " + t,
                     "offset": "0",
-                    "file_size": str(m["size"]),
-                    "Content-Length": str(m["size"]),
+                    "file_size": str(vid_size),
+                    "Content-Length": str(vid_size),
                     "Content-Type": "application/octet-stream",
                 },
             )
