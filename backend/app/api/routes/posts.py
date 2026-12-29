@@ -510,10 +510,11 @@ def signed_post_thumbnail(post_id: int) -> str:
         SECRET,
         algorithm="HS256",
     )
-    return f"{SITE}/api/posts/{post_id}/thumbnail?ticket={ticket}"
+    return f"{SITE}/api/posts/{post_id}/thumbnail.jpg?ticket={ticket}"
 
 
 @router.api_route("/posts/{i}/thumbnail", methods=["GET", "HEAD"])
+@router.api_route("/posts/{i}/thumbnail.jpg", methods=["GET", "HEAD"])
 def post_thumbnail(i: int, ticket: str):
     import base64
     import jwt

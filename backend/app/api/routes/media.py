@@ -28,8 +28,10 @@ def thumb(i):
 
 
 def signed(i):
+    m = fetch(i)
+    ext = ".mp4" if m["video"] else ".jpg"
     ticket = jwt.encode({"asset": i, "exp": now() + 7200}, SECRET, algorithm="HS256")
-    return SITE + "/api/assets/" + i + "?ticket=" + ticket
+    return SITE + "/api/assets/" + i + ext + "?ticket=" + ticket
 
 
 def fetch(i):
@@ -41,12 +43,13 @@ def fetch(i):
 
 @router.api_route("/assets/{i}", methods=["GET", "HEAD"])
 def asset(i: str, ticket: str):
+    clean_i = i.rsplit(".", 1)[0] if "." in i else i
     try:
-        if jwt.decode(ticket, SECRET, algorithms=["HS256"])["asset"] != i:
+        if jwt.decode(ticket, SECRET, algorithms=["HS256"])["asset"] != clean_i:
             raise ValueError
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(403, "Link expired")
-    m = fetch(i)
+    m = fetch(clean_i)
     return FileResponse(path(m), media_type="video/mp4" if m["video"] else "image/jpeg")
 
 
@@ -88,48 +91,48 @@ def inspect_video(tmp, i):
     needs_video = (
         v.get("codec_name") != "h264"
         or max(w, h) > 4096
-        or v.get("pix_fmt") not in (None, "yuv420p", "yuvj420p")
+        or v.get("pix_fmt") not in (None, "yuv420p")
     )
     needs_audio = any(
         x.get("codec_type") == "audio" and x.get("codec_name") != "aac"
         for x in meta["streams"]
     )
+    converted = MEDIA / (i + ".h264.mp4")
+    try:
+        v_args = (
+            [
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "22",
+                "-pix_fmt",
+                "yuv420p",
+                *(
+                    ["-vf", "scale='min(3840,iw)':-2"]
+                    if max(w, h) > 4096
+                    else []
+                ),
+            ]
+            if needs_video
+            else ["-c:v", "copy"]
+        )
+        a_args = ["-c:a", "aac", "-b:a", "192k"] if needs_audio else ["-c:a", "copy"]
+        run(
+            "ffmpeg",
+            *v_args,
+            *a_args,
+            "-movflags",
+            "+faststart",
+            "-y",
+            str(converted),
+            timeout_s=300,
+        )
+        converted.replace(tmp)
+    finally:
+        converted.unlink(missing_ok=True)
     if needs_video or needs_audio:
-        converted = MEDIA / (i + ".h264.mp4")
-        try:
-            v_args = (
-                [
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-crf",
-                    "22",
-                    "-pix_fmt",
-                    "yuv420p",
-                    *(
-                        ["-vf", "scale='min(3840,iw)':-2"]
-                        if max(w, h) > 4096
-                        else []
-                    ),
-                ]
-                if needs_video
-                else ["-c:v", "copy"]
-            )
-            a_args = ["-c:a", "aac", "-b:a", "192k"] if needs_audio else ["-c:a", "copy"]
-            run(
-                "ffmpeg",
-                *v_args,
-                *a_args,
-                "-movflags",
-                "+faststart",
-                "-y",
-                str(converted),
-                timeout_s=300,
-            )
-            converted.replace(tmp)
-        finally:
-            converted.unlink(missing_ok=True)
         meta = json.loads(run("ffprobe", "-show_streams", "-show_format", "-of", "json"))
         v = next(x for x in meta["streams"] if x["codec_type"] == "video")
         w, h = v["width"], v["height"]

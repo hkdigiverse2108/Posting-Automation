@@ -49,7 +49,7 @@ async def guard(req: Request, call_next):
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": (
                 "public, max-age=3600"
-                if req.url.path.startswith("/assets/")
+                if req.url.path.startswith("/assets/") or "/thumbnail" in req.url.path
                 else "private, no-store"
             ),
             "Referrer-Policy": "no-referrer",

@@ -41,6 +41,51 @@ def hrms_signed_headers(method: str, api_path: str, secret: str) -> dict[str, st
     return {"X-HRMS-Timestamp": ts, "X-HRMS-Signature": sig}
 
 
+def _extract_drive_folder_file_ids(fid: str) -> list[str]:
+    for view in ("grid", "list"):
+        try:
+            with httpx.Client(follow_redirects=True, timeout=10) as hc:
+                res = hc.get(
+                    f"https://drive.google.com/embeddedfolderview?id={fid}#{view}",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+            if res.status_code >= 400:
+                continue
+            file_ids = list(
+                dict.fromkeys(
+                    x
+                    for x in re.findall(r"(?:id=|/file/d/)([a-zA-Z0-9_-]{25,45})", res.text)
+                    if x != fid
+                )
+            )
+            if file_ids:
+                return file_ids[:10]
+        except Exception:
+            pass
+    return []
+
+
+def expand_media_download_urls(raw_url: str, hrms_base: str) -> list[str]:
+    raw = (raw_url or "").strip()
+    if not raw or raw.lower() in ("not required", "n/a", "na", "none", "null", "-"):
+        return []
+    folder_m = re.search(r"drive\.google\.com/drive/(?:u/\d+/)?folders/([a-zA-Z0-9_-]+)", raw)
+    if folder_m:
+        fid = folder_m.group(1)
+        file_ids = _extract_drive_folder_file_ids(fid)
+        if file_ids:
+            return [
+                f"https://drive.usercontent.google.com/download?id={x}&export=download&confirm=t"
+                for x in file_ids
+            ]
+        raise HTTPException(
+            422,
+            "Could not find a downloadable file inside the Google Drive folder (check sharing is 'Anyone with the link').",
+        )
+    single = normalize_media_download_url(raw, hrms_base)
+    return [single] if single else []
+
+
 def normalize_media_download_url(raw_url: str, hrms_base: str) -> str:
     raw = (raw_url or "").strip()
     if not raw or raw.lower() in ("not required", "n/a", "na", "none", "null", "-"):
@@ -53,19 +98,9 @@ def normalize_media_download_url(raw_url: str, hrms_base: str) -> str:
     # Convert Google Drive folder share links to the first file's direct download URL
     folder_m = re.search(r"drive\.google\.com/drive/(?:u/\d+/)?folders/([a-zA-Z0-9_-]+)", raw)
     if folder_m:
-        fid = folder_m.group(1)
-        try:
-            with httpx.Client(follow_redirects=True, timeout=10) as hc:
-                html = hc.get(
-                    f"https://drive.google.com/embeddedfolderview?id={fid}#grid",
-                    headers={"User-Agent": "Mozilla/5.0"},
-                ).text
-            file_ids = re.findall(r"(?:id=|/file/d/)([a-zA-Z0-9_-]{25,45})", html)
-            first_file = next((x for x in file_ids if x != fid), None)
-            if first_file:
-                return f"https://drive.usercontent.google.com/download?id={first_file}&export=download&confirm=t"
-        except Exception:
-            pass
+        file_ids = _extract_drive_folder_file_ids(folder_m.group(1))
+        if file_ids:
+            return f"https://drive.usercontent.google.com/download?id={file_ids[0]}&export=download&confirm=t"
         raise HTTPException(422, "Could not find a downloadable file inside the Google Drive folder (check sharing is 'Anyone with the link').")
 
     # Convert Google Drive share links to direct download URLs (bypasses virus-scan HTML for large videos)
@@ -336,24 +371,31 @@ def prepare_from_hrms(b: HrmsPrepareRequest, u=Depends(editor)):
         mapped_kind = "text"
 
     media_obj = None
+    extra_media: list[dict] = []
     if b.media_url.strip():
         media_kind: Literal["", "image", "video", "story", "reel"] = (
             "reel" if mapped_kind == "reel" else "story" if mapped_kind == "story" else ""
         )
-        media_id, is_video, _ = download_remote_media(
-            b.media_url,
-            base,
-            company_id,
-            0,
-            b.topic_title,
-            media_kind,
-        )
-        if is_video and mapped_kind == "image":
-            mapped_kind = "reel"
-        with db() as c:
-            m = c.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
-            if m:
-                media_obj = dict(m)
+        urls = expand_media_download_urls(b.media_url, base)
+        downloaded: list[dict] = []
+        for idx, u_item in enumerate(urls):
+            mid, is_video, _ = download_remote_media(
+                u_item,
+                base,
+                company_id,
+                0,
+                b.topic_title,
+                media_kind,
+            )
+            if idx == 0 and is_video and mapped_kind == "image":
+                mapped_kind = "reel"
+            with db() as c:
+                m = c.execute("SELECT * FROM media WHERE id=?", (mid,)).fetchone()
+                if m:
+                    downloaded.append(dict(m))
+        if downloaded:
+            media_obj = downloaded[0]
+            extra_media = downloaded[1:]
 
     thumbnail_data = ""
     if b.thumbnail_url.strip():
@@ -367,6 +409,7 @@ def prepare_from_hrms(b: HrmsPrepareRequest, u=Depends(editor)):
         "caption": b.caption_text,
         "date": date_part,
         "media": media_obj,
+        "extra_media": extra_media,
         "thumbnail": thumbnail_data,
         "hrms_content_id": b.content_id,
     }

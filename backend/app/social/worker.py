@@ -142,7 +142,11 @@ def tick():
         delete_old_logs(cutoff)
         cache_bump("posts:v")
         async_sync_mongo()
-        if state in ("published", "simulated") and p.get("hrms_content_id"):
+        if (
+            state in ("published", "simulated")
+            and p.get("hrms_content_id")
+            and (a.get("network") or "").lower() == "instagram"
+        ):
             hrms_base = (getenv("HRMS_API_URL") or "").strip().rstrip("/")
             hrms_key = (getenv("HRMS_INTERNAL_API_KEY") or "").strip()
             if hrms_base and hrms_key:
@@ -150,15 +154,18 @@ def tick():
                     from app.api.routes.hrms_sync import hrms_signed_headers
 
                     cb_path = f"/internal/cc/{p['hrms_content_id']}/mark-published"
+                    ig_url = release_url if str(release_url or "").startswith("http") else (
+                        str(remote) if str(remote or "").startswith("http") else ""
+                    )
                     with httpx.Client(timeout=httpx.Timeout(10, connect=4)) as hclient:
                         hclient.post(
                             f"{hrms_base}{cb_path}",
                             headers=hrms_signed_headers("POST", cb_path, hrms_key),
                             json={
-                                "instagram_link": release_url or (str(remote) if str(remote).startswith("http") else ""),
+                                "instagram_link": ig_url,
                                 "actual_posting_date": datetime.utcnow().strftime("%Y-%m-%d"),
                                 "approval_status": "Published",
-                                "note": f"Published on {a.get('network', '')} ({a.get('name', '')})",
+                                "note": f"Published on instagram ({a.get('name', '')})",
                             },
                         )
                 except Exception:

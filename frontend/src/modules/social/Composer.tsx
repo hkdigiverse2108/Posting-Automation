@@ -40,6 +40,7 @@ export type Entry = {
   date: string;
   time?: string;
   asset?: Asset;
+  extraAssets?: Asset[];
   kind?: Kind;
   title?: string;
   caption?: string;
@@ -113,7 +114,7 @@ export default function Composer({
     [media, setMedia] = useState<Asset | undefined>(
       p?.media ? { ...p, id: p.media, name: p.filename } : entry.asset,
     ),
-    [extraMedia, setExtraMedia] = useState<Asset[]>([]),
+    [extraMedia, setExtraMedia] = useState<Asset[]>(entry.extraAssets || []),
     [libraryMode, setLibraryMode] = useState<"main" | "add">("main"),
     [previewIdx, setPreviewIdx] = useState(0),
     [rightTab, setRightTab] = useState<"preview" | "thumbnail">("preview"),

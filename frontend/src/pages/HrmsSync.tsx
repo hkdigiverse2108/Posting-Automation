@@ -118,6 +118,7 @@ export default function HrmsSync() {
         caption: string;
         date: string;
         media: Asset | null;
+        extra_media?: Asset[];
         thumbnail: string;
         hrms_content_id: string;
       }>("/hrms/prepare", "POST", {
@@ -141,6 +142,7 @@ export default function HrmsSync() {
           title: res.title,
           caption: res.caption,
           asset: res.media || undefined,
+          extraAssets: res.extra_media || [],
           thumbnail: res.thumbnail || "",
           hrms_content_id: res.hrms_content_id,
         },
