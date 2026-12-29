@@ -265,24 +265,19 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         except Exception:
             pass
 
-    res = None
-    for model_name in ("gemini-3.5-flash-lite", "gemini-2.5-flash"):
-        r = httpx.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
-            params={"key": api_key},
-            json={
-                "contents": [{"parts": parts}],
-                "generationConfig": {"responseMimeType": "application/json"},
-            },
-            timeout=45,
-        )
-        res = r
-        if r.status_code == 200:
-            break
-    if res is None or res.status_code != 200:
+    res = httpx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        params={"key": api_key},
+        json={
+            "contents": [{"parts": parts}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        },
+        timeout=45,
+    )
+    if res.status_code != 200:
         raise HTTPException(
             400,
-            f"Gemini API error ({res.status_code if res else 'unknown'}): {res.text[:200] if res else ''}",
+            f"Gemini API error ({res.status_code}): {res.text[:250]}",
         )
 
     raw_text = (
