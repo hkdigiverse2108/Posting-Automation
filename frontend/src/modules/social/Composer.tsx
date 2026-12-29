@@ -114,7 +114,33 @@ export default function Composer({
     [media, setMedia] = useState<Asset | undefined>(
       p?.media ? { ...p, id: p.media, name: p.filename } : entry.asset,
     ),
-    [extraMedia, setExtraMedia] = useState<Asset[]>(entry.extraAssets || []),
+    [extraMedia, setExtraMedia] = useState<Asset[]>(() => {
+      if (entry.extraAssets?.length) return entry.extraAssets;
+      const raw = (p as { media_ids?: string | string[] } | undefined)?.media_ids;
+      const list: string[] = Array.isArray(raw)
+        ? raw
+        : typeof raw === "string" && raw.startsWith("[")
+          ? (() => {
+              try {
+                return JSON.parse(raw);
+              } catch {
+                return [];
+              }
+            })()
+          : [];
+      return list
+        .filter((mid) => mid && mid !== p?.media)
+        .map((mid) => ({
+          id: mid,
+          name: p?.filename || "Slide",
+          video: 0,
+          size: 0,
+          width: p?.width || 0,
+          height: p?.height || 0,
+          duration: 0,
+          created: 0,
+        }));
+    }),
     [libraryMode, setLibraryMode] = useState<"main" | "add">("main"),
     [previewIdx, setPreviewIdx] = useState(0),
     [dragIdx, setDragIdx] = useState<number | null>(null),
