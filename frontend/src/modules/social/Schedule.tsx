@@ -290,7 +290,8 @@ export function Customise({
                 return (
                   <div className="stack" style={{ gap: "4px" }}>
                     <textarea
-                      rows={3}
+                      rows={7}
+                      style={{ minHeight: "155px", resize: "vertical", lineHeight: 1.5 }}
                       aria-label={a.name + " caption"}
                       placeholder={
                         story

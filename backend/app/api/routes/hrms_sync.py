@@ -204,7 +204,11 @@ def _find_reusable_thumbnail(content_id: str) -> str:
             "SELECT thumbnail FROM posts WHERE hrms_content_id=? AND thumbnail!='' ORDER BY id DESC LIMIT 1",
             (content_id,),
         ).fetchone()
-    return row[0] if row else ""
+    if not row:
+        return ""
+    from app.api.routes.posts import public_post_thumb_url
+
+    return public_post_thumb_url(row[0])
 
 
 def download_remote_thumbnail(raw_url: str, hrms_base: str, content_id: str = "") -> str:
@@ -232,7 +236,12 @@ def download_remote_thumbnail(raw_url: str, hrms_base: str, content_id: str = ""
                     ctype = "image/webp"
                 else:
                     return ""
-            return f"data:{ctype};base64,{base64.b64encode(data).decode('ascii')}"
+            from app.api.routes.posts import public_post_thumb_url, store_post_thumb_value
+
+            file_ref = store_post_thumb_value(
+                f"data:{ctype};base64,{base64.b64encode(data).decode('ascii')}"
+            )
+            return public_post_thumb_url(file_ref)
     except Exception as exc:
         logging.warning("HRMS thumbnail download skipped: %s", exc)
         return ""

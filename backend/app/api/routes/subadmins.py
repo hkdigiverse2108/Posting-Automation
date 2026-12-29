@@ -8,7 +8,7 @@ from app.core.config import MODULES
 from app.core.security import hp
 from app.db.database import db, q
 from app.db.mongo import async_sync_mongo
-from app.schemas.models import Mods, Sub
+from app.schemas.models import Mods, Sub, SubUpdate
 
 router = APIRouter()
 
@@ -49,10 +49,52 @@ def access(i: int, b: Mods, u=Depends(admin)):
     async_sync_mongo()
 
 
+@router.put("/subadmins/{i}/edit")
+def edit_member(i: int, b: SubUpdate, u=Depends(admin)):
+    mods = MODULES if b.role == "admin" else MODULES & set(b.modules)
+    email = b.email.strip().lower()
+    try:
+        with db(True) as c:
+            if not c.execute("SELECT 1 FROM users WHERE id=?", (i,)).fetchone():
+                raise HTTPException(404, "Member not found")
+            if b.password.strip():
+                c.execute(
+                    "UPDATE users SET name=?,email=?,title=?,role=?,modules=?,password=? WHERE id=?",
+                    (
+                        b.name.strip(),
+                        email,
+                        b.title.strip(),
+                        b.role,
+                        json.dumps(sorted(mods)),
+                        hp(b.password),
+                        i,
+                    ),
+                )
+            else:
+                c.execute(
+                    "UPDATE users SET name=?,email=?,title=?,role=?,modules=? WHERE id=?",
+                    (
+                        b.name.strip(),
+                        email,
+                        b.title.strip(),
+                        b.role,
+                        json.dumps(sorted(mods)),
+                        i,
+                    ),
+                )
+        async_sync_mongo()
+        return {"ok": True}
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "That email is already used")
+
+
 @router.put("/subadmins/{i}/status")
 def set_status(i: int, b: dict, u=Depends(admin)):
     active = 1 if b.get("active", True) else 0
-    q("UPDATE users SET active=? WHERE id=?", active, i)
+    with db(True) as c:
+        if not c.execute("SELECT 1 FROM users WHERE id=?", (i,)).fetchone():
+            raise HTTPException(404, "Member not found")
+        c.execute("UPDATE users SET active=? WHERE id=?", (active, i))
     async_sync_mongo()
     return {"active": bool(active)}
 

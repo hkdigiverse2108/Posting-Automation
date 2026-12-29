@@ -117,6 +117,7 @@ export default function Composer({
     [extraMedia, setExtraMedia] = useState<Asset[]>(entry.extraAssets || []),
     [libraryMode, setLibraryMode] = useState<"main" | "add">("main"),
     [previewIdx, setPreviewIdx] = useState(0),
+    [dragIdx, setDragIdx] = useState<number | null>(null),
     [rightTab, setRightTab] = useState<"preview" | "thumbnail">("preview"),
     [aiBusy, setAiBusy] = useState(false);
   const [ids, setIds] = useState<number[]>(
@@ -1494,25 +1495,56 @@ export default function Composer({
                   </button>
                 )}
               </div>
-              {kind === "image" && media && extraMedia.length > 0 && (
-                <div
-                  className="row"
-                  style={{ gap: "8px", flexWrap: "wrap", marginTop: "8px" }}
-                >
-                  {[media, ...extraMedia].map((item, idx) => (
+              {kind === "image" && media && extraMedia.length > 0 && (() => {
+                const allItems = [media, ...extraMedia];
+                const reorderMedia = (fromIdx: number, toIdx: number) => {
+                  if (
+                    fromIdx === toIdx ||
+                    fromIdx < 0 ||
+                    toIdx < 0 ||
+                    fromIdx >= allItems.length ||
+                    toIdx >= allItems.length
+                  )
+                    return;
+                  const next = [...allItems];
+                  const [moved] = next.splice(fromIdx, 1);
+                  next.splice(toIdx, 0, moved);
+                  setMedia(next[0]);
+                  setExtraMedia(next.slice(1));
+                  setPreviewIdx(toIdx);
+                };
+                return (
+                <div className="stack" style={{ gap: "4px", marginTop: "8px" }}>
+                  <small style={{ opacity: 0.72 }}>
+                    Drag or use arrows to reorder carousel slides (1st is cover)
+                  </small>
+                  <div
+                    className="row"
+                    style={{ gap: "8px", flexWrap: "wrap" }}
+                  >
+                  {allItems.map((item, idx) => (
                     <div
                       key={item.id}
+                      draggable
+                      onDragStart={() => setDragIdx(idx)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => {
+                        if (dragIdx !== null) reorderMedia(dragIdx, idx);
+                        setDragIdx(null);
+                      }}
+                      onDragEnd={() => setDragIdx(null)}
                       style={{
                         position: "relative",
-                        width: "52px",
-                        height: "52px",
+                        width: "62px",
+                        height: "62px",
                         borderRadius: "8px",
                         overflow: "hidden",
                         border:
                           previewIdx === idx
                             ? "2px solid var(--ink, #1c1917)"
                             : "1px solid var(--line, #e7e2d8)",
-                        cursor: "pointer",
+                        cursor: "grab",
+                        opacity: dragIdx === idx ? 0.55 : 1,
                       }}
                       onClick={() => setPreviewIdx(idx)}
                     >
@@ -1526,6 +1558,25 @@ export default function Composer({
                           display: "block",
                         }}
                       />
+                      <span
+                        style={{
+                          position: "absolute",
+                          top: "2px",
+                          left: "2px",
+                          minWidth: "16px",
+                          height: "16px",
+                          padding: "0 4px",
+                          borderRadius: "999px",
+                          background: "rgba(28,25,23,0.82)",
+                          color: "#fff",
+                          fontSize: "10px",
+                          fontWeight: 700,
+                          lineHeight: "16px",
+                          textAlign: "center",
+                        }}
+                      >
+                        {idx + 1}
+                      </span>
                       {idx > 0 && (
                         <button
                           type="button"
@@ -1556,10 +1607,72 @@ export default function Composer({
                           ×
                         </button>
                       )}
+                      <div
+                        style={{
+                          position: "absolute",
+                          bottom: "2px",
+                          left: "2px",
+                          right: "2px",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          gap: "2px",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          aria-label="Move left"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            reorderMedia(idx, idx - 1);
+                          }}
+                          style={{
+                            width: "20px",
+                            height: "16px",
+                            padding: 0,
+                            borderRadius: "4px",
+                            background: "rgba(28,25,23,0.78)",
+                            color: "#fff",
+                            border: "none",
+                            fontSize: "10px",
+                            lineHeight: "16px",
+                            cursor: idx === 0 ? "default" : "pointer",
+                            opacity: idx === 0 ? 0.35 : 1,
+                          }}
+                        >
+                          ‹
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === allItems.length - 1}
+                          aria-label="Move right"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            reorderMedia(idx, idx + 1);
+                          }}
+                          style={{
+                            width: "20px",
+                            height: "16px",
+                            padding: 0,
+                            borderRadius: "4px",
+                            background: "rgba(28,25,23,0.78)",
+                            color: "#fff",
+                            border: "none",
+                            fontSize: "10px",
+                            lineHeight: "16px",
+                            cursor: idx === allItems.length - 1 ? "default" : "pointer",
+                            opacity: idx === allItems.length - 1 ? 0.35 : 1,
+                          }}
+                        >
+                          ›
+                        </button>
+                      </div>
                     </div>
                   ))}
+                  </div>
                 </div>
-              )}
+                );
+              })()}
               <small>
                 {kind === "story"
                   ? "Photo or MP4"
@@ -2198,6 +2311,9 @@ export default function Composer({
                     base_caption: caption,
                     kind,
                     media_id: media?.id,
+                    media_ids: media
+                      ? [media.id, ...extraMedia.map((x) => x.id)]
+                      : [],
                     platforms: accounts.map((a) => a.network),
                   },
                 );

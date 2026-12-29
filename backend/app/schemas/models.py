@@ -23,6 +23,15 @@ class Sub(BaseModel):
     modules: list[str]
 
 
+class SubUpdate(BaseModel):
+    role: Literal["sub", "admin"] = "sub"
+    name: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
+    title: str = ""
+    password: str = ""
+    modules: list[str]
+
+
 class ProfileUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
     title: str = Field(default="", max_length=80)

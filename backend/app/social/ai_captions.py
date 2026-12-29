@@ -139,11 +139,17 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         )
 
     prompt = (
-        "You are an expert social media copywriter. Look closely at the attached image/video frame "
+        "You are an expert social media copywriter. Look closely at ALL attached images or video frames "
         "and write detailed, relatable, engaging, SEO-optimized captions that directly describe "
-        "and connect with the exact scene, product, people, and emotion visible in the media.\n"
-        "Rules:\n"
-        "- Make the caption rich, detailed, and specific to what is actually shown in the media (never generic filler like 'check out this video').\n"
+        "and connect with the exact scenes, products, people, text overlays, and emotion visible across the entire media.\n"
+        "Formatting & Style Rules (CRITICAL):\n"
+        "- NEVER write one single giant wall-of-text paragraph.\n"
+        "- Structure every caption cleanly with line breaks (\\n\\n between sections):\n"
+        "  1) Line 1: Strong attention-grabbing Hook (with 1-2 relevant emojis).\n"
+        "  2) Body: 2 to 3 short, easy-to-read lines or bullet points explaining the value/story shown across the media.\n"
+        "  3) Call-To-Action (CTA): Engaging question or save/share/comment prompt.\n"
+        "  4) Hashtags: Separated by a blank line at the very bottom.\n"
+        "- Make the caption rich and specific to what is actually shown in the media (never generic filler like 'check out this video').\n"
         "- Include relevant, content-specific hashtags/tags based on what is visible in the media.\n"
         "- Never invent prices, discounts, or @mentions.\n"
         "- Only use the provided website URL if given.\n"
@@ -157,45 +163,119 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         f"Engagement objective: {objective or 'Engagement'} | Website: {website_url or 'None'}\n\n"
         "Platform specifications:\n"
         + "\n".join(profile_lines)
-        + "\n\nReturn ONLY valid JSON mapping each requested platform key to its caption string."
+        + "\n\nReturn ONLY valid JSON mapping each requested platform key to its formatted caption string."
     )
 
     parts: list[dict] = [{"text": prompt}]
-    media_id = str(payload.get("media_id") or "").strip()
-    if media_id:
-        try:
-            from app.db.database import q
-            from app.social.publish import path as media_path
-            import base64
+    raw_ids = [str(x).strip() for x in (payload.get("media_ids") or []) if str(x).strip()]
+    single_id = str(payload.get("media_id") or "").strip()
+    if single_id and single_id not in raw_ids:
+        raw_ids.insert(0, single_id)
 
-            rows = q("SELECT * FROM media WHERE id=?", media_id)[0]
-            if rows:
+    if raw_ids:
+        try:
+            import base64
+            import io
+            import subprocess
+            from PIL import Image
+            from app.api.routes.media import path as media_path, thumb as media_thumb
+            from app.db.database import q
+
+            def _encode_img_bytes(raw_bytes: bytes) -> str:
+                img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+                img.thumbnail((1280, 1280))
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=82)
+                return base64.b64encode(buf.getvalue()).decode("ascii")
+
+            for mid in raw_ids[:10]:
+                rows = q("SELECT * FROM media WHERE id=?", mid)[0]
+                if not rows:
+                    continue
                 m = dict(rows[0])
-                p = media_path(m, preview=bool(m.get("video")))
-                if not p.exists():
-                    p = media_path(m)
-                if p.exists() and p.stat().st_size <= 4 * 1024 * 1024:
-                    b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-                    parts.append({
-                        "inlineData": {
-                            "mimeType": "image/jpeg" if m.get("video") else (m.get("mime") or "image/jpeg"),
-                            "data": b64,
+                p = media_path(m)
+                if m.get("video") and p.exists():
+                    dur = max(float(m.get("duration") or 0), 1.0)
+                    fractions = (0.10, 0.26, 0.42, 0.58, 0.74, 0.90)
+                    added_frames = 0
+                    for frac in fractions:
+                        ts = max(0.0, min(dur - 0.1, dur * frac))
+                        try:
+                            out = subprocess.run(
+                                [
+                                    "ffmpeg",
+                                    "-ss",
+                                    f"{ts:.2f}",
+                                    "-i",
+                                    str(p),
+                                    "-frames:v",
+                                    "1",
+                                    "-vf",
+                                    "scale='min(960,iw)':-2",
+                                    "-f",
+                                    "image2pipe",
+                                    "-vcodec",
+                                    "mjpeg",
+                                    "pipe:1",
+                                ],
+                                capture_output=True,
+                                timeout=12,
+                                check=True,
+                            ).stdout
+                            if out:
+                                parts.append(
+                                    {
+                                        "inlineData": {
+                                            "mimeType": "image/jpeg",
+                                            "data": base64.b64encode(out).decode("ascii"),
+                                        }
+                                    }
+                                )
+                                added_frames += 1
+                        except Exception:
+                            pass
+                    if added_frames == 0:
+                        tp = media_thumb(mid)
+                        if tp.exists():
+                            parts.append(
+                                {
+                                    "inlineData": {
+                                        "mimeType": "image/jpeg",
+                                        "data": _encode_img_bytes(tp.read_bytes()),
+                                    }
+                                }
+                            )
+                elif p.exists():
+                    parts.append(
+                        {
+                            "inlineData": {
+                                "mimeType": "image/jpeg",
+                                "data": _encode_img_bytes(p.read_bytes()),
+                            }
                         }
-                    })
+                    )
         except Exception:
             pass
 
-    res = httpx.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
-        params={"key": api_key},
-        json={
-            "contents": [{"parts": parts}],
-            "generationConfig": {"responseMimeType": "application/json"},
-        },
-        timeout=30,
-    )
-    if res.status_code != 200:
-        raise HTTPException(502, f"Gemini API error ({res.status_code}): {res.text[:200]}")
+    res = None
+    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        r = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
+            params={"key": api_key},
+            json={
+                "contents": [{"parts": parts}],
+                "generationConfig": {"responseMimeType": "application/json"},
+            },
+            timeout=45,
+        )
+        res = r
+        if r.status_code == 200:
+            break
+    if res is None or res.status_code != 200:
+        raise HTTPException(
+            502,
+            f"Gemini API error ({res.status_code if res else 'unknown'}): {res.text[:200] if res else ''}",
+        )
 
     raw_text = (
         res.json()

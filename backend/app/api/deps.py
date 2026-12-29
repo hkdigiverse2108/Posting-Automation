@@ -12,6 +12,7 @@ def public(u):
     return {k: d[k] for k in ("id", "name", "email", "title", "role")} | {
         "modules": json.loads(d["modules"]),
         "avatar": d.get("avatar", "") or "",
+        "active": bool(d.get("active", 1)),
     }
 
 
@@ -30,6 +31,8 @@ def me(request: Request):
     rows = q("SELECT * FROM users WHERE id=?", uid)[0]
     if not rows:
         raise HTTPException(401, "Account removed")
+    if not rows[0].get("active", 1):
+        raise HTTPException(403, "Account is inactive. Contact administrator.")
     return public(rows[0])
 
 

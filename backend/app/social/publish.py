@@ -15,12 +15,9 @@ from app.social.oauth import bearer
 
 
 def _decode_thumb(p):
-    thumb = (p.get("thumbnail") or "").strip()
-    if not thumb.startswith("data:image/") or ";base64," not in thumb:
-        return None
-    head, b64 = thumb.split(";base64,", 1)
-    ctype = head.split(":", 1)[1]
-    return ctype, base64.b64decode(b64)
+    from app.api.routes.posts import read_post_thumb_bytes
+
+    return read_post_thumb_bytes(p.get("thumbnail") or "")
 
 
 def upload_url(url, *domains):

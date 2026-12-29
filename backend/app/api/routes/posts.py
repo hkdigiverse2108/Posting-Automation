@@ -173,11 +173,13 @@ def save(b, u, i=None):
             )
             validate(b.model_copy(update={"caption": caption, "due": when}), m, a)
             batches.setdefault((when, caption), []).append(account)
+        thumb_raw = b.thumbnail or ""
+        thumb_db = store_post_thumb_value(thumb_raw)
         ids = []
         for (when, caption), destinations in sorted(
             batches.items(), key=lambda item: item[0][0]
         ):
-            data = (b.title.strip(), caption, b.kind, b.media, when, b.privacy, b.kids, b.thumbnail, json.dumps(b.media_ids), json.dumps(b.settings))
+            data = (b.title.strip(), caption, b.kind, b.media, when, b.privacy, b.kids, thumb_db, json.dumps(b.media_ids), json.dumps(b.settings))
             if i is not None and not ids:
                 post_id = i
                 c.execute(
@@ -198,26 +200,85 @@ def save(b, u, i=None):
                     for a in destinations
                 ],
             )
-    if i is None and b.thumbnail.startswith("data:image/") and ";base64," in b.thumbnail:
-        _save_thumbnail_to_library(b.title, b.thumbnail, b.accounts[0] if b.accounts else 0)
+    if i is None and thumb_db:
+        _save_thumbnail_to_library(b.title, thumb_db, b.accounts[0] if b.accounts else 0)
     return {"id": ids[0], "ids": ids, "due": min(batches)[0]}
 
 
+def _thumb_dir():
+    from app.core.config import MEDIA
+
+    d = MEDIA / "post_thumbs"
+    d.mkdir(exist_ok=True, parents=True)
+    return d
+
+
+def store_post_thumb_value(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if s.startswith("/api/post-thumbs/"):
+        return "file:" + s.split("/api/post-thumbs/", 1)[1].split("?", 1)[0]
+    if s.startswith("file:"):
+        return s
+    if s.startswith("data:image/") and ";base64," in s:
+        import base64
+        import hashlib
+
+        head, b64 = s.split(";base64,", 1)
+        ctype = head.split(":", 1)[1].lower()
+        ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
+        raw_bytes = base64.b64decode(b64)
+        fname = hashlib.sha256(raw_bytes).hexdigest()[:24] + ext
+        dest = _thumb_dir() / fname
+        if not dest.exists():
+            dest.write_bytes(raw_bytes)
+        return "file:" + fname
+    return s
+
+
+def read_post_thumb_bytes(thumb_val: str) -> tuple[str, bytes] | None:
+    s = (thumb_val or "").strip()
+    if not s:
+        return None
+    if s.startswith("/api/post-thumbs/"):
+        s = "file:" + s.split("/api/post-thumbs/", 1)[1].split("?", 1)[0]
+    if s.startswith("file:"):
+        fname = Path(s[5:]).name
+        p = _thumb_dir() / fname
+        if not p.is_file():
+            return None
+        ext = p.suffix.lower()
+        ctype = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+        return ctype, p.read_bytes()
+    if s.startswith("data:image/") and ";base64," in s:
+        import base64
+
+        head, b64 = s.split(";base64,", 1)
+        return head.split(":", 1)[1], base64.b64decode(b64)
+    return None
+
+
+def public_post_thumb_url(thumb_val: str) -> str:
+    s = (thumb_val or "").strip()
+    if s.startswith("file:"):
+        return "/api/post-thumbs/" + Path(s[5:]).name
+    return s
+
+
 def _save_thumbnail_to_library(title: str, thumbnail_data: str, first_acc: int):
-    if not (thumbnail_data.startswith("data:image/") and ";base64," in thumbnail_data):
+    parsed = read_post_thumb_bytes(thumbnail_data)
+    if not parsed:
         return
     try:
-        import base64
         import hashlib
         import re as _re
         import uuid
         from app.api.routes.media import save_media_from_tmp
         from app.core.config import MEDIA
 
-        head, b64 = thumbnail_data.split(";base64,", 1)
-        ctype = head.split(":", 1)[1].lower()
+        ctype, raw_bytes = parsed
         ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
-        raw_bytes = base64.b64decode(b64)
         thumb_key = "thumb:" + hashlib.sha256(raw_bytes).hexdigest()[:32]
         with db() as c:
             if c.execute("SELECT 1 FROM media WHERE source_url=?", (thumb_key,)).fetchone():
@@ -259,8 +320,17 @@ def backfill_post_thumbnails():
                FROM posts p
                WHERE p.thumbnail LIKE 'data:image/%;base64,%'"""
         ).fetchall()
+    migrated = False
     for r in rows:
         _save_thumbnail_to_library(r["title"] or "Thumbnail", r["thumbnail"], r["acc"])
+        file_ref = store_post_thumb_value(r["thumbnail"])
+        if file_ref.startswith("file:"):
+            with db(True) as c:
+                c.execute("UPDATE posts SET thumbnail=? WHERE id=?", (file_ref, r["id"]))
+            migrated = True
+    if migrated:
+        cache_bump("posts:v")
+        async_sync_mongo()
 
 
 class Move(BaseModel):
@@ -513,10 +583,22 @@ def signed_post_thumbnail(post_id: int) -> str:
     return f"{SITE}/api/posts/{post_id}/thumbnail.jpg?ticket={ticket}"
 
 
+@router.api_route("/post-thumbs/{filename}", methods=["GET", "HEAD"])
+def post_thumb_file(filename: str):
+    from fastapi.responses import FileResponse
+
+    safe = Path(filename).name
+    p = _thumb_dir() / safe
+    if not p.is_file():
+        raise HTTPException(404, "Thumbnail missing")
+    ext = p.suffix.lower()
+    ctype = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+    return FileResponse(p, media_type=ctype)
+
+
 @router.api_route("/posts/{i}/thumbnail", methods=["GET", "HEAD"])
 @router.api_route("/posts/{i}/thumbnail.jpg", methods=["GET", "HEAD"])
 def post_thumbnail(i: int, ticket: str):
-    import base64
     import jwt
     from app.core.config import SECRET
 
@@ -526,12 +608,11 @@ def post_thumbnail(i: int, ticket: str):
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(403, "Link expired")
     rows = q("SELECT thumbnail FROM posts WHERE id=?", i)[0]
-    thumb = (rows[0]["thumbnail"] if rows else "") or ""
-    if not thumb.startswith("data:image/") or ";base64," not in thumb:
+    parsed = read_post_thumb_bytes((rows[0]["thumbnail"] if rows else "") or "")
+    if not parsed:
         raise HTTPException(404, "Thumbnail missing")
-    head, b64 = thumb.split(";base64,", 1)
-    ctype = head.split(":", 1)[1]
-    return Response(content=base64.b64decode(b64), media_type=ctype)
+    ctype, raw_bytes = parsed
+    return Response(content=raw_bytes, media_type=ctype)
 
 
 def _extract_fb_id(remote: str) -> str:
@@ -1190,7 +1271,14 @@ def posts(
             + " LIMIT ? OFFSET ?",
             [*args, limit, offset],
         )
-        data = {r["id"]: dict(r, deliveries=[]) for r in rows}
+        data = {
+            r["id"]: dict(
+                r,
+                thumbnail=public_post_thumb_url(r["thumbnail"] or ""),
+                deliveries=[],
+            )
+            for r in rows
+        }
         if data:
             for d in c.execute(
                 "SELECT * FROM deliveries WHERE post IN ("

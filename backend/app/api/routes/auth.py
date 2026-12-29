@@ -70,6 +70,8 @@ def login(b: Login, response: Response):
     saved = r[0]["password"] if r else "dummy$invalid"
     if not hmac.compare_digest(saved, hp(b.password, saved.split("$")[0])) or not r:
         raise HTTPException(401, "Wrong email or password")
+    if not r[0].get("active", 1):
+        raise HTTPException(403, "Your account is inactive. Contact administrator.")
     _set_session_cookie(response, r[0]["id"])
     return {"user": public(r[0])}
 

@@ -70,7 +70,14 @@ export default function SubAdmins() {
     [mods, setMods] = useState<string[]>(["calendar"]),
     [err, setErr] = useState(""),
     [busy, setBusy] = useState(false),
-    [removeTarget, setRemoveTarget] = useState<User | null>(null);
+    [removeTarget, setRemoveTarget] = useState<User | null>(null),
+    [editTarget, setEditTarget] = useState<User | null>(null),
+    [editName, setEditName] = useState(""),
+    [editTitle, setEditTitle] = useState(""),
+    [editEmail, setEditEmail] = useState(""),
+    [editPassword, setEditPassword] = useState(""),
+    [editRole, setEditRole] = useState("sub"),
+    [editMods, setEditMods] = useState<string[]>([]);
 
   // My Profile state
   const [profileName, setProfileName] = useState(user?.name || "");
@@ -229,6 +236,22 @@ export default function SubAdmins() {
                 <button
                   type="button"
                   className="chip"
+                  onClick={() => {
+                    setErr("");
+                    setEditTarget(s);
+                    setEditName(s.name || "");
+                    setEditTitle(s.title || "");
+                    setEditEmail(s.email || "");
+                    setEditPassword("");
+                    setEditRole(s.role || "sub");
+                    setEditMods(s.modules || []);
+                  }}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="chip"
                   style={{
                     background: isActive ? "#dcfce7" : "#f5f5f4",
                     color: isActive ? "#15803d" : "#57534e",
@@ -243,7 +266,7 @@ export default function SubAdmins() {
                       .catch((x) => setErr(x.message))
                   }
                 >
-                  {isActive ? "â— Active" : "â—‹ Inactive"}
+                  {isActive ? "● Active" : "○ Inactive"}
                 </button>
                 <button
                   type="button"
@@ -316,7 +339,106 @@ export default function SubAdmins() {
                   Cancel
                 </button>
                 <button className="dark" disabled={busy} aria-busy={busy}>
-                  {busy ? "Creatingâ€¦" : "Create member"}
+                  {busy ? "Creating..." : "Create member"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+        {editTarget && (
+          <div className="overlay">
+            <form
+              className="modal"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusy(true);
+                setErr("");
+                try {
+                  await api(`/subadmins/${editTarget.id}/edit`, "PUT", {
+                    name: editName,
+                    title: editTitle,
+                    email: editEmail,
+                    password: editPassword,
+                    role: editRole,
+                    modules: editMods,
+                  });
+                  setEditTarget(null);
+                  load();
+                } catch (x) {
+                  setErr((x as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <h2>Edit team member</h2>
+              <label>
+                Full name
+                <input
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                Role / designation
+                <input
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                />
+              </label>
+              <label>
+                Login email
+                <input
+                  type="email"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                New password (optional)
+                <PasswordInput
+                  value={editPassword}
+                  onChange={setEditPassword}
+                  placeholder="Leave blank to keep existing password"
+                  autoComplete="new-password"
+                />
+              </label>
+              <label>
+                Access level
+                <Select
+                  value={editRole}
+                  onChange={setEditRole}
+                  searchPlaceholder="Search role..."
+                  options={[
+                    { value: "sub", label: "Sub-admin" },
+                    { value: "admin", label: "Administrator" },
+                  ]}
+                />
+              </label>
+              {editRole === "admin" ? (
+                <p className="notice">
+                  Full control of accounts, team members and publishing for every
+                  company.
+                </p>
+              ) : (
+                <>
+                  <span>Allowed modules</span>
+                  <Chips value={editMods} onChange={setEditMods} />
+                </>
+              )}
+              {err && <p className="err">{err}</p>}
+              <div className="head">
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => setEditTarget(null)}
+                >
+                  Cancel
+                </button>
+                <button className="dark" disabled={busy} aria-busy={busy}>
+                  {busy ? "Saving..." : "Save changes"}
                 </button>
               </div>
             </form>

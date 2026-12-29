@@ -32,7 +32,7 @@ def init_db():
     with sqlite3.connect(DB_PATH) as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript("""
-        CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,email TEXT UNIQUE,title TEXT,password TEXT,role TEXT,modules TEXT);
+        CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,email TEXT UNIQUE,title TEXT,password TEXT,role TEXT,modules TEXT,active INTEGER DEFAULT 1);
         CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER,title TEXT,date TEXT,time TEXT,done INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS companies(id INTEGER PRIMARY KEY,name TEXT COLLATE NOCASE NOT NULL UNIQUE,settings TEXT DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,company INTEGER NOT NULL REFERENCES companies(id),network TEXT,name TEXT,external TEXT,token TEXT,expires INTEGER,enabled INTEGER DEFAULT 1,sandbox INTEGER,avatar TEXT DEFAULT '',UNIQUE(network,external));
@@ -52,6 +52,9 @@ def init_db():
         """)
     c.close()
     with db(True) as c:
+        ucols = {r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()}
+        if "active" not in ucols:
+            c.execute("ALTER TABLE users ADD COLUMN active INTEGER DEFAULT 1")
         cols = {r[1] for r in c.execute("PRAGMA table_info(accounts)").fetchall()}
         if "avatar" not in cols:
             c.execute("ALTER TABLE accounts ADD COLUMN avatar TEXT DEFAULT ''")
