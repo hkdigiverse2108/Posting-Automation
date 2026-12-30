@@ -309,6 +309,9 @@ kbd {
 .x {
   background: #191919;
 }
+.pinterest {
+  background: #e60023;
+}
 .mobile,
 .tinycount {
   display: none;
