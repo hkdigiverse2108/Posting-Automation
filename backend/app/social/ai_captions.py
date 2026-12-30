@@ -115,6 +115,64 @@ def _sanitize_caption(text: str, max_chars: int) -> str:
     return cleaned
 
 
+def _fetch_hrms_brand_docs(brand_hint: str) -> str:
+    brand = (brand_hint or "").strip()
+    if len(brand) < 2:
+        return ""
+    try:
+        from pathlib import Path
+        from dotenv import dotenv_values
+        from app.api.routes.hrms_sync import hrms_signed_headers
+
+        env_map = {}
+        try:
+            env_map = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
+        except Exception:
+            pass
+        base = (os.getenv("HRMS_API_URL") or str(env_map.get("HRMS_API_URL") or "")).strip().rstrip("/")
+        key = (os.getenv("HRMS_INTERNAL_API_KEY") or str(env_map.get("HRMS_INTERNAL_API_KEY") or "")).strip()
+        if not base or not key:
+            return ""
+        api_path = "/internal/cc/docs"
+        res = httpx.get(
+            f"{base}{api_path}",
+            params={"brand": brand},
+            headers=hrms_signed_headers("GET", api_path, key),
+            timeout=httpx.Timeout(8, connect=4),
+        )
+        if res.status_code != 200:
+            return ""
+        items = [x for x in (res.json().get("items") or []) if str(x.get("combined_text") or "").strip()]
+        if not items:
+            return ""
+
+        def _norm(s: str) -> str:
+            s = re.sub(r"\s*-\s*(?:creative|marketing)$", "", (s or "").strip(), flags=re.I)
+            return re.sub(r"[^a-z0-9]+", "", s.lower())
+
+        target = _norm(brand)
+
+        def _rank(it: dict) -> tuple[int, int]:
+            bn = _norm(str(it.get("brand_name") or ""))
+            pn = _norm(str(it.get("project_name") or ""))
+            is_creative = 0 if "creative" in str(it.get("category") or "").lower() else 1
+            if target in (bn, pn):
+                return (0, is_creative)
+            if bn.startswith(target) or pn.startswith(target) or target.startswith(bn):
+                return (1, is_creative)
+            return (2, is_creative)
+
+        items.sort(key=_rank)
+        best = items[0]
+        if _rank(best)[0] > 1:
+            return ""
+        # Keep strictly the single matched brand/client so two brands never mix
+        txt = str(best.get("combined_text") or "").strip()
+        return f"[{best.get('project_name') or brand}]\n{txt}"[:6000]
+    except Exception:
+        return ""
+
+
 def generate_platform_captions(payload: dict) -> dict[str, str]:
     api_key = (
         os.getenv("GEMINI_API_KEY")
@@ -152,8 +210,28 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
     tone = str(payload.get("tone") or "").strip()
     audience = str(payload.get("audience") or "").strip()
     location = str(payload.get("location") or "").strip()
+    engagement = ""
     objective = str(payload.get("objective") or "").strip()
     website_url = str(payload.get("website_url") or "").strip()
+
+    brand_hint = company_name or str(payload.get("account_name") or "").strip()
+    if not brand_hint:
+        first_mid = str(payload.get("media_id") or "").strip()
+        if not first_mid and payload.get("media_ids"):
+            first_mid = str(payload["media_ids"][0] or "").strip()
+        if first_mid:
+            try:
+                from app.db.database import q
+
+                crows = q(
+                    "SELECT c.name FROM media_info mi JOIN companies c ON c.id=mi.company WHERE mi.media=? AND c.id>0 LIMIT 1",
+                    first_mid,
+                )[0]
+                if crows:
+                    brand_hint = str(crows[0]["name"] or "").strip()
+            except Exception:
+                pass
+    brand_docs = _fetch_hrms_brand_docs(brand_hint)
 
     profile_lines = []
     for p in platforms:
@@ -193,8 +271,13 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         f"Company: {company_name or 'Default'} | Industry: {industry or 'General'}\n"
         f"Language: {language} | Tone override: {tone or 'Platform default'}\n"
         f"Target audience: {audience or 'General'} | Location: {location or 'Any'}\n"
-        f"Engagement objective: {objective or 'Engagement'} | Website: {website_url or 'None'}\n\n"
-        "Platform specifications:\n"
+        f"Engagement objective: {objective or 'Engagement'} | Website: {website_url or 'None'}\n"
+        + (
+            f"\nBrand Knowledge Base (from HRMS Docs — use these exact brand details, products, tone, and website):\n{brand_docs}\n"
+            if brand_docs
+            else ""
+        )
+        + "\nPlatform specifications:\n"
         + "\n".join(profile_lines)
         + '\n\nReturn ONLY valid JSON with `"title"` (string, <= 90 chars) and each requested platform key mapped to its formatted caption string.'
     )

@@ -2561,6 +2561,11 @@ export default function Composer({
                     title,
                     base_caption: caption,
                     kind,
+                    company_name:
+                      w.companies.find(
+                        (c) => c.id === (common || accounts[0]?.company),
+                      )?.name || "",
+                    account_name: accounts[0]?.name || "",
                     is_short: Boolean(
                       media?.video &&
                         media.duration <= 180 &&
