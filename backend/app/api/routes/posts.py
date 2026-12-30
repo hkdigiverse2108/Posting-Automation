@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import editor, reader
 from app.core.config import LIVE
 from app.db.cache import cache_bump, cache_get, cache_set, cache_version
-from app.db.database import db
+from app.db.database import db, q
 from app.db.mongo import async_sync_mongo
 from app.db.search import predicate
 from app.social import now
