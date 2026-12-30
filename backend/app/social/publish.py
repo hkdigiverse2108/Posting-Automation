@@ -252,7 +252,14 @@ def facebook(c, a, p, m, t):
         except Exception as exc:
             logging.warning("Facebook thumbnail upload skipped for %s: %s", video_id, exc)
 
-    if p["kind"] == "video":
+    is_valid_fb_reel = (
+        p["kind"] == "reel"
+        and 3 <= float(m.get("duration") or 0) <= 90
+        and int(m.get("width") or 0) >= 360
+        and int(m.get("height") or 0) > 0
+        and 0.45 <= (int(m["width"]) / int(m["height"])) <= 0.85
+    )
+    if p["kind"] == "video" or (p["kind"] == "reel" and not is_valid_fb_reel):
         vtitle = str((p.get("account_settings") or {}).get("videoTitle") or "").strip()
         v_kw = {"file_url": signed(m["id"]), "description": p["caption"]}
         if vtitle:

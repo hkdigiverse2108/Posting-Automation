@@ -1533,8 +1533,8 @@ export default function Composer({
             )}
             {kind === "reel" && (
               <small>
-                Use vertical MP4. Facebook reels require 9:16 vertical video and
-                3–90 seconds (540 × 960+ recommended).
+                Use vertical MP4 for Reels/Shorts. Non-9:16 or &gt;90s videos
+                automatically publish as a regular Facebook Video.
               </small>
             )}
           </div>

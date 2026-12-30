@@ -105,13 +105,6 @@ def validate(b, m, a):
             require(m["duration"] <= 300, "Use a video up to 300 seconds for Threads.")
         if network == "instagram":
             require(3 <= m["duration"] <= 900, "Use a 3 to 900 second Instagram video.")
-        if network == "facebook" and b.kind == "reel":
-            require(
-                3 <= m["duration"] <= 90
-                and m["width"] >= 360
-                and 0.45 <= m["width"] / m["height"] <= 0.85,
-                "Use a vertical (9:16) Facebook reel between 3 and 90 seconds, or switch Post Type to Video.",
-            )
 
 
 def editable(c, i, revision):
