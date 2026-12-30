@@ -748,6 +748,23 @@ export default function CalendarPage({
               {p.author || ch?.name || ""}
             </small>
           )}
+          {(() => {
+            const errMsg = p.deliveries.find((d) => d.error)?.error;
+            return errMsg ? (
+              <small
+                className="truncate"
+                title={errMsg}
+                style={{
+                  color: "#b91c1c",
+                  fontSize: "11px",
+                  fontWeight: 500,
+                  display: "block",
+                }}
+              >
+                {errMsg}
+              </small>
+            ) : null;
+          })()}
         </button>
       </div>
     );

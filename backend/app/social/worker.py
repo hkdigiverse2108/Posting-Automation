@@ -94,10 +94,15 @@ def tick():
     except ProviderError as exc:
         state, error = "failed", str(exc)
     except Exception as exc:
+        logging.exception("Unexpected worker error for delivery %s", i)
         state, error = (
             "review",
             f"Unconfirmed response ({type(exc).__name__}). Check the destination before retrying.",
         )
+    print(
+        f"[worker] delivery={i} post={p.get('id')} network={a.get('network')} account={a.get('name')} status={state} remote={remote} error={error}",
+        flush=True,
+    )
     try:
         ts = now()
         cutoff = ts - LOG_RETENTION_SECONDS
@@ -148,6 +153,11 @@ def tick():
 
 
 def start_workers():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        force=True,
+    )
     stop = Event()
 
     def loop():

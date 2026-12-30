@@ -68,11 +68,12 @@ def instagram(c, a, p, m, t):
             if state == "FINISHED":
                 return
             if state in ("ERROR", "EXPIRED"):
+                logging.warning("Instagram container %s failed: %s", cid, data)
                 detail = str(data.get("status") or "").strip()
                 raise ProviderError(
                     f"Processing failed: {detail}"
-                    if detail
-                    else "Processing failed. Check the file format and duration."
+                    if detail and detail != state
+                    else "Processing failed: Instagram rejected the video/cover format (check H.264/AAC, aspect ratio, or cover image)."
                 )
             time.sleep(5)
         raise ProviderError("Processing timed out before publication. Check the provider.")
