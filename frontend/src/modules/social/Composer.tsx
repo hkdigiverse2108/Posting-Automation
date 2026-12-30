@@ -2476,13 +2476,21 @@ export default function Composer({
             onGenerateAi={async () => {
               setAiBusy(true);
               try {
-                const res = await api<{ captions: Record<string, string> }>(
+                const res = await api<{
+                  title?: string;
+                  captions: Record<string, string>;
+                }>(
                   "/ai/captions",
                   "POST",
                   {
                     title,
                     base_caption: caption,
                     kind,
+                    is_short: Boolean(
+                      media?.video &&
+                        media.duration <= 180 &&
+                        media.height >= media.width,
+                    ),
                     media_id: media?.id,
                     media_ids: media
                       ? [media.id, ...extraMedia.map((x) => x.id)]
@@ -2490,6 +2498,9 @@ export default function Composer({
                     platforms: accounts.map((a) => a.network),
                   },
                 );
+                if (res.title) {
+                  setTitle(res.title);
+                }
                 const next = { ...custom };
                 for (const a of accounts) {
                   const gen = res.captions?.[a.network];

@@ -152,12 +152,16 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
             f"CTA={prof['cta']}. {prof['rules']}"
         )
 
+    is_short = bool(payload.get("is_short")) or kind == "reel"
     prompt = (
         "You are an expert social media copywriter. Look closely at ALL attached images or video frames "
         "and write detailed, relatable, engaging, SEO-optimized captions that directly describe "
         "and connect with the exact scenes, products, people, text overlays, and emotion visible across the entire media.\n"
         "Formatting & Style Rules (CRITICAL):\n"
         "- NEVER write one single giant wall-of-text paragraph.\n"
+        "- Also generate a short, catchy, SEO-friendly `title` (40-90 chars, NO angle brackets < or >) describing the actual content (never use a raw filename like '793')."
+        + (" Since this is a vertical short video (YouTube Shorts / Reel), make `title` punchy and include `#shorts` at the end, and include `#shorts` in the `youtube` hashtags." if is_short else "")
+        + "\n"
         "- Structure every caption cleanly with line breaks (\\n\\n between sections):\n"
         "  1) Line 1: Strong attention-grabbing Hook (with 1-2 relevant emojis).\n"
         "  2) Body: 2 to 3 short, easy-to-read lines or bullet points explaining the value/story shown across the media.\n"
@@ -179,7 +183,7 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         f"Engagement objective: {objective or 'Engagement'} | Website: {website_url or 'None'}\n\n"
         "Platform specifications:\n"
         + "\n".join(profile_lines)
-        + "\n\nReturn ONLY valid JSON mapping each requested platform key to its formatted caption string."
+        + '\n\nReturn ONLY valid JSON with `"title"` (string, <= 90 chars) and each requested platform key mapped to its formatted caption string.'
     )
 
     parts: list[dict] = [{"text": prompt}]
@@ -310,7 +314,8 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         .get("text", "{}")
     )
     parsed = json.loads(raw_text)
-    return {
+    gen_title = re.sub(r"[<>]+", "", str(parsed.get("title") or "").strip())[:95]
+    captions = {
         p: _sanitize_caption(
             parsed.get(p, ""),
             PLATFORM_CAPTION_PROFILES.get(p, PLATFORM_CAPTION_PROFILES["instagram"])["max_chars"],
@@ -318,3 +323,4 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         for p in platforms
         if parsed.get(p)
     }
+    return {"title": gen_title, "captions": captions}

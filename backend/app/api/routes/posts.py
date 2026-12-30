@@ -707,7 +707,8 @@ def story_insights(i: int, u=Depends(reader)):
 def generate_ai_captions(b: dict, u=Depends(reader)):
     from app.social.ai_captions import generate_platform_captions
 
-    return {"captions": generate_platform_captions(b)}
+    result = generate_platform_captions(b)
+    return {"title": result.get("title", ""), "captions": result.get("captions", {})}
 
 
 def signed_post_thumbnail(post_id: int) -> str:
