@@ -285,7 +285,7 @@ export function Customise({
               {current.caption !== undefined && (() => {
                 const maxLen = story
                   ? 5000
-                  : ({ x: 500, linkedin: 3000, instagram: 2200, facebook: 63206, youtube: 5000 }[a.network] ?? 5000);
+                  : ({ x: 500, pinterest: 500, linkedin: 3000, instagram: 2200, facebook: 63206, youtube: 5000 }[a.network] ?? 5000);
                 const over = current.caption.length > maxLen;
                 return (
                   <div className="stack" style={{ gap: "4px" }}>

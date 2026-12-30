@@ -40,6 +40,11 @@ PROVIDERS = {
         "https://graph.threads.net/oauth/access_token",
         "threads_basic,threads_content_publish",
     ),
+    "pinterest": (
+        "https://www.pinterest.com/oauth/",
+        "https://api.pinterest.com/v5/oauth/token",
+        "boards:read,boards:write,pins:read,pins:write,user_accounts:read",
+    ),
 }
 CALLBACK = SITE + "/api/connect/callback"
 
@@ -108,8 +113,16 @@ def start(n, org, company, owner, invite: bool = False):
 
 def exchange(client, n, body):
     cid, secret = keys(n)
-    body.update(client_id=cid, client_secret=secret)
-    response = check(client.post(PROVIDERS[n][1], data=body)).json()
+    if n == "pinterest":
+        req_body = dict(body)
+        if req_body.get("grant_type") == "refresh_token":
+            req_body["scope"] = PROVIDERS["pinterest"][2]
+        response = check(
+            client.post(PROVIDERS[n][1], data=req_body, auth=(cid or "", secret or ""))
+        ).json()
+    else:
+        body.update(client_id=cid, client_secret=secret)
+        response = check(client.post(PROVIDERS[n][1], data=body)).json()
     if "access_token" not in response:
         raise ProviderError("Token missing")
     return response
@@ -240,6 +253,16 @@ def discover(client, flow, code):
             th_expires,
             user.get("threads_profile_picture_url", ""),
         )
+    elif n == "pinterest":
+        user = get("https://api.pinterest.com/v5/user_account")
+        uname = user.get("username") or str(user.get("id") or "Pinterest")
+        yield (
+            str(user.get("id") or uname),
+            uname,
+            data,
+            expires,
+            user.get("profile_image", "") or "",
+        )
 
 
 def fetch_avatar(client, account) -> str:
@@ -291,6 +314,14 @@ def fetch_avatar(client, account) -> str:
             )
         ).json()
         return user.get("threads_profile_picture_url", "")
+    if n == "pinterest":
+        user = check(
+            client.get(
+                "https://api.pinterest.com/v5/user_account",
+                headers={"Authorization": "Bearer " + tok},
+            )
+        ).json()
+        return user.get("profile_image", "") or ""
     return ""
 
 

@@ -472,3 +472,38 @@ def confirm(key: str, ids: list[str], u=Depends(admin)):
         c.execute("DELETE FROM flows WHERE id=?", (key,))
     cache_del("workspace")
     async_sync_mongo()
+
+
+@router.get("/accounts/{i}/pinterest-boards")
+def pinterest_boards(i: int, u=Depends(reader)):
+    import httpx
+    from app.social.oauth import bearer
+
+    rows = q("SELECT * FROM accounts WHERE id=? AND network='pinterest'", i)[0]
+    if not rows:
+        raise HTTPException(404, "Pinterest account not found")
+    acc = dict(rows[0])
+    if acc.get("sandbox") or not acc.get("token"):
+        return {"items": [{"id": "sandbox-board", "name": "Sandbox Board"}]}
+    try:
+        with httpx.Client(timeout=httpx.Timeout(12, connect=5)) as client:
+            tok = bearer(client, acc)
+            res = client.get(
+                "https://api.pinterest.com/v5/boards",
+                params={"page_size": 250},
+                headers={"Authorization": "Bearer " + tok},
+            )
+            if res.status_code >= 400:
+                raise HTTPException(502, f"Pinterest returned HTTP {res.status_code}")
+            items = res.json().get("items") or []
+            return {
+                "items": [
+                    {"id": str(b.get("id") or ""), "name": str(b.get("name") or "Board")}
+                    for b in items
+                    if b.get("id")
+                ]
+            }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"Could not load Pinterest boards: {exc}") from exc

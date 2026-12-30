@@ -52,6 +52,15 @@ export const PLATFORM_RULES: Record<string, PlatformRule> = {
     allowMixed: true,
     captionLimit: 500,
   },
+  pinterest: {
+    textOnly: false,
+    maxImages: 5,
+    maxVideos: 1,
+    maxTotal: 5,
+    allowMixed: false,
+    captionLimit: 500,
+    titleLimit: 100,
+  },
 };
 
 const DEFAULT_RULE: PlatformRule = {

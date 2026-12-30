@@ -14,7 +14,13 @@ export interface Task {
   time: string;
   done: number | boolean;
 }
-export type Network = "instagram" | "facebook" | "linkedin" | "youtube" | "x";
+export type Network =
+  | "instagram"
+  | "facebook"
+  | "linkedin"
+  | "youtube"
+  | "x"
+  | "pinterest";
 export type Kind = "image" | "reel" | "story" | "video" | "text";
 export interface BrandSettings {
   ig_collaborators?: string;

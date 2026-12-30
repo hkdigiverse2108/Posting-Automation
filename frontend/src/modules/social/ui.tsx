@@ -21,6 +21,7 @@ import {
   FaFacebookF,
   FaYoutube,
   FaThreads,
+  FaPinterestP,
 } from "react-icons/fa6";
 import type {
   Network,
@@ -38,6 +39,7 @@ export const platforms = {
   linkedin: "LinkedIn",
   youtube: "YouTube",
   x: "Threads",
+  pinterest: "Pinterest",
 };
 export const networks = Object.keys(platforms) as Network[];
 const icons = {
@@ -46,6 +48,7 @@ const icons = {
   linkedin: FaLinkedinIn,
   youtube: FaYoutube,
   x: FaThreads,
+  pinterest: FaPinterestP,
 };
 export const kinds = {
   image: "Image post",
@@ -72,20 +75,26 @@ export const states: Record<string, string> = {
   review: "Check delivery",
 };
 export const format = (n: Network, k: Kind) =>
-  k === "reel" && n === "youtube"
-    ? "Video · Shorts eligible if qualified"
-    : k === "reel" && ["x", "linkedin"].includes(n)
-      ? "Video post"
-      : k === "video" && n === "instagram"
-        ? "Reel"
-        : kinds[k];
+  n === "pinterest"
+    ? k === "image"
+      ? "Pin"
+      : "Video Pin"
+    : k === "reel" && n === "youtube"
+      ? "Video · Shorts eligible if qualified"
+      : k === "reel" && ["x", "linkedin"].includes(n)
+        ? "Video post"
+        : k === "video" && n === "instagram"
+          ? "Reel"
+          : kinds[k];
 export const usable = (a: Account, w: Workspace) =>
   a.enabled && !!a.sandbox !== w.live;
 export const isCompatible = (n: Network, k: Kind) =>
   k === "story"
     ? ["instagram", "facebook"].includes(n)
-    : n === "youtube"
-      ? ["video", "reel"].includes(k)
+    : n === "youtube" || n === "pinterest"
+      ? n === "pinterest"
+        ? ["image", "reel", "video"].includes(k)
+        : ["video", "reel"].includes(k)
       : !(n === "instagram" && k === "text");
 export const status = (p: Post) =>
   [

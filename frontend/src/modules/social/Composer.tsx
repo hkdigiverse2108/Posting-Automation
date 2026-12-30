@@ -145,7 +145,12 @@ export default function Composer({
     [previewIdx, setPreviewIdx] = useState(0),
     [dragIdx, setDragIdx] = useState<number | null>(null),
     [rightTab, setRightTab] = useState<"preview" | "thumbnail">("preview"),
-    [alsoStory, setAlsoStory] = useState(false),
+    [alsoStory, setAlsoStory] = useState(() =>
+      Boolean(
+        (p as { has_story?: boolean } | undefined)?.has_story ||
+          (p?.settings as Record<string, unknown> | undefined)?.also_story,
+      ),
+    ),
     [storySlides, setStorySlides] = useState<"first" | "all">("first"),
     [aiBusy, setAiBusy] = useState(false);
   const [ids, setIds] = useState<number[]>(
@@ -319,6 +324,25 @@ export default function Composer({
   const yt = accounts.some((a) => a.network === "youtube");
   const withTimes = accounts.some((a) => custom[a.id]?.when !== undefined);
   const [limitsOpen, setLimitsOpen] = useState(false);
+  const [pinBoards, setPinBoards] = useState<
+    Record<number, { id: string; name: string }[]>
+  >({});
+  useEffect(() => {
+    for (const accId of ids) {
+      const acc = w.accounts.find((a) => a.id === accId);
+      if (acc?.network === "pinterest" && !pinBoards[acc.id]) {
+        api<{ items: { id: string; name: string }[] }>(
+          `/accounts/${acc.id}/pinterest-boards`,
+        )
+          .then((res) =>
+            setPinBoards((prev) => ({ ...prev, [acc.id]: res.items || [] })),
+          )
+          .catch(() =>
+            setPinBoards((prev) => ({ ...prev, [acc.id]: [] })),
+          );
+      }
+    }
+  }, [ids, w.accounts]);
   const [storyStats, setStoryStats] = useState<
     Record<number, { loading?: boolean; metrics?: Record<string, number>; note?: string }>
   >({});
@@ -2422,6 +2446,57 @@ export default function Composer({
                               <option value="private">Private</option>
                             </select>
                           </label>
+                        )}
+                        {acc.network === "pinterest" && (
+                          <div className="stack" style={{ gap: "8px" }}>
+                            <label>
+                              Pinterest Board
+                              {(pinBoards[acc.id] || []).length > 0 ? (
+                                <select
+                                  value={(s.board as string) || ""}
+                                  onChange={(e) =>
+                                    setAccSetting(acc.id, "board", e.target.value)
+                                  }
+                                >
+                                  <option value="">Auto (first board)</option>
+                                  {(pinBoards[acc.id] || []).map((b) => (
+                                    <option key={b.id} value={b.id}>
+                                      {b.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <input
+                                  placeholder="Board ID (leave blank for auto)"
+                                  value={(s.board as string) || ""}
+                                  onChange={(e) =>
+                                    setAccSetting(acc.id, "board", e.target.value)
+                                  }
+                                />
+                              )}
+                            </label>
+                            <label>
+                              Pin title (optional)
+                              <input
+                                maxLength={100}
+                                placeholder="Defaults to Calendar title"
+                                value={(s.pinTitle as string) || ""}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "pinTitle", e.target.value)
+                                }
+                              />
+                            </label>
+                            <label>
+                              Destination link (optional)
+                              <input
+                                placeholder="https://example.com"
+                                value={(s.pinLink as string) || ""}
+                                onChange={(e) =>
+                                  setAccSetting(acc.id, "pinLink", e.target.value)
+                                }
+                              />
+                            </label>
+                          </div>
                         )}
                       </div>
                     );

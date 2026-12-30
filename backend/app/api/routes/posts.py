@@ -64,6 +64,10 @@ def validate(b, m, a):
         network != "instagram" or b.kind != "text",
         "Instagram requires a photo or video.",
     )
+    require(
+        network != "pinterest" or b.kind in ("image", "reel", "video"),
+        "Pinterest requires a photo or video.",
+    )
     if b.kind != "story":
         limit = {
             "instagram": 2200,
@@ -71,6 +75,7 @@ def validate(b, m, a):
             "x": 500,
             "youtube": 5000,
             "facebook": 63206,
+            "pinterest": 500,
         }.get(network, 5000)
         label = {
             "x": "Threads",
@@ -78,6 +83,7 @@ def validate(b, m, a):
             "facebook": "Facebook",
             "linkedin": "LinkedIn",
             "youtube": "YouTube",
+            "pinterest": "Pinterest",
         }.get(network, network)
         require(
             len(b.caption) <= limit, f"{label} accepts up to {limit} characters here."
@@ -171,11 +177,14 @@ def save(b, u, i=None):
             batches.setdefault((when, caption), []).append(account)
         thumb_raw = b.thumbnail or ""
         thumb_db = store_post_thumb_value(thumb_raw)
+        settings_to_save = dict(b.settings or {})
+        if b.also_story and b.kind != "story":
+            settings_to_save["also_story"] = True
         ids = []
         for (when, caption), destinations in sorted(
             batches.items(), key=lambda item: item[0][0]
         ):
-            data = (b.title.strip(), caption, b.kind, b.media, when, b.privacy, b.kids, thumb_db, json.dumps(b.media_ids), json.dumps(b.settings))
+            data = (b.title.strip(), caption, b.kind, b.media, when, b.privacy, b.kids, thumb_db, json.dumps(b.media_ids), json.dumps(settings_to_save))
             if i is not None and not ids:
                 post_id = i
                 c.execute(
@@ -216,6 +225,12 @@ def save(b, u, i=None):
                     for sa in story_accs:
                         ov = b.overrides.get(sa["id"])
                         s_when = now() if b.action == "now" else ((ov.due if ov and ov.due else None) or b.due)
+                        if c.execute(
+                            """SELECT 1 FROM posts sp JOIN deliveries sd ON sd.post=sp.id
+                               WHERE sp.kind='story' AND sp.media=? AND sp.due=? AND sd.account=? LIMIT 1""",
+                            (sm_id, s_when, sa["id"]),
+                        ).fetchone():
+                            continue
                         s_check = b.model_copy(
                             update={"kind": "story", "media": sm_id, "caption": "", "due": s_when}
                         )
@@ -1023,6 +1038,38 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
                 except Exception:
                     pass
 
+        elif net == "pinterest":
+            import re
+            from datetime import datetime, timedelta
+
+            pin_id = ""
+            if remote.startswith("http"):
+                m_pin = re.search(r"/pin/([^/?#]+)", remote)
+                pin_id = m_pin.group(1) if m_pin else ""
+            else:
+                pin_id = remote
+            if not pin_id:
+                continue
+            try:
+                end_dt = datetime.utcnow().strftime("%Y-%m-%d")
+                start_dt = (datetime.utcnow() - timedelta(days=30)).strftime("%Y-%m-%d")
+                pins = client.get(
+                    f"https://api.pinterest.com/v5/pins/{pin_id}/analytics",
+                    params={
+                        "start_date": start_dt,
+                        "end_date": end_dt,
+                        "metric_types": "IMPRESSION,PIN_CLICK,SAVE",
+                    },
+                    headers={"Authorization": "Bearer " + tok},
+                )
+                if pins.status_code == 200:
+                    all_m = ((pins.json().get("all") or {}).get("summary_metrics") or {})
+                    totals["views"] += int(all_m.get("IMPRESSION", 0) or 0)
+                    totals["saves"] += int(all_m.get("SAVE", 0) or 0)
+                    totals["shares"] += int(all_m.get("PIN_CLICK", 0) or 0)
+            except Exception:
+                pass
+
         elif net == "x":
             th_id = ""
             if remote.startswith("http"):
@@ -1440,7 +1487,26 @@ def posts(
             )
             for r in rows
         }
+        story_pairs: set[tuple[str, int]] = set()
         if data:
+            media_list = list({r["media"] for r in data.values() if r.get("media")})
+            if media_list:
+                for sr in c.execute(
+                    "SELECT DISTINCT media, due FROM posts WHERE kind='story' AND media IN ("
+                    + ",".join("?" * len(media_list))
+                    + ")",
+                    media_list,
+                ):
+                    story_pairs.add((sr[0], sr[1]))
+            for pid, p_row in data.items():
+                if p_row.get("kind") != "story":
+                    has_st = (p_row.get("media"), p_row.get("due")) in story_pairs
+                    if not has_st:
+                        try:
+                            has_st = bool(json.loads(p_row.get("settings") or "{}").get("also_story"))
+                        except Exception:
+                            has_st = False
+                    p_row["has_story"] = has_st
             for d in c.execute(
                 "SELECT * FROM deliveries WHERE post IN ("
                 + ",".join("?" * len(data))

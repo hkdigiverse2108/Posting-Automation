@@ -97,12 +97,16 @@ def story_fitted_path(m) -> Path:
         return src
 
 
-def signed(i, story: bool = False):
+def signed(i, story: bool = False, thumb_only: bool = False):
     m = fetch(i)
-    ext = ".mp4" if m["video"] else ".jpg"
+    ext = ".jpg" if thumb_only else (".mp4" if m["video"] else ".jpg")
     ticket = jwt.encode({"asset": i, "exp": now() + 7200}, SECRET, algorithm="HS256")
-    suffix = "&story=1" if story else ""
-    return SITE + "/api/assets/" + i + ext + "?ticket=" + ticket + suffix
+    parts = [f"ticket={ticket}"]
+    if story:
+        parts.append("story=1")
+    if thumb_only:
+        parts.append("thumb=1")
+    return SITE + "/api/assets/" + i + ext + "?" + "&".join(parts)
 
 
 def fetch(i):
@@ -113,7 +117,7 @@ def fetch(i):
 
 
 @router.api_route("/assets/{i}", methods=["GET", "HEAD"])
-def asset(i: str, ticket: str, story: int = 0):
+def asset(i: str, ticket: str, story: int = 0, thumb_only: int = 0, thumb_flag: int = Query(0, alias="thumb")):
     clean_i = i.rsplit(".", 1)[0] if "." in i else i
     try:
         if jwt.decode(ticket, SECRET, algorithms=["HS256"])["asset"] != clean_i:
@@ -121,6 +125,10 @@ def asset(i: str, ticket: str, story: int = 0):
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(403, "Link expired")
     m = fetch(clean_i)
+    if thumb_only or thumb_flag:
+        tp = thumb(clean_i)
+        if tp.is_file():
+            return FileResponse(tp, media_type="image/jpeg")
     file_path = story_fitted_path(m) if story else path(m)
     return FileResponse(file_path, media_type="video/mp4" if m["video"] else "image/jpeg")
 

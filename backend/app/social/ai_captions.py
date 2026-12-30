@@ -70,6 +70,19 @@ PLATFORM_CAPTION_PROFILES: dict[str, dict] = {
             "10 short metatags AND 5 short hashtags fit STRICTLY within <= 500 total chars."
         ),
     },
+    "pinterest": {
+        "max_chars": 500,
+        "recommended_chars": "380-490",
+        "hashtags": "at least 5 (5) short relevant hashtags",
+        "metatags": "at least 10 short comma-separated SEO metatags/keywords",
+        "emojis": "1-3",
+        "tone": "Inspiring, searchable, helpful",
+        "cta": "Save this pin or click to learn more",
+        "rules": (
+            "Write a searchable Pin description (around 140-180 chars) followed by "
+            "10 short metatags AND 5 short hashtags fitting STRICTLY within <= 500 total chars."
+        ),
+    },
 }
 PLATFORM_CAPTION_PROFILES["x"] = PLATFORM_CAPTION_PROFILES["threads"]
 

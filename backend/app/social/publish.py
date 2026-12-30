@@ -546,6 +546,98 @@ def x(c, a, p, m, t):
     return "published", remote
 
 
+def pinterest(c, a, p, m, t):
+    h = {"Authorization": "Bearer " + t}
+    s = p.get("account_settings") or {}
+    board_id = str(s.get("board") or "").strip()
+    if not board_id:
+        boards = check(
+            c.get("https://api.pinterest.com/v5/boards", params={"page_size": 25}, headers=h)
+        ).json().get("items") or []
+        if boards:
+            board_id = str(boards[0]["id"])
+        else:
+            created = check(
+                c.post(
+                    "https://api.pinterest.com/v5/boards",
+                    headers={**h, "Content-Type": "application/json"},
+                    json={"name": "Pins", "privacy": "PUBLIC"},
+                )
+            ).json()
+            board_id = str(created["id"])
+
+    pin_title = str(s.get("pinTitle") or p["title"] or "").strip()[:100]
+    pin_link = str(s.get("pinLink") or "").strip()
+    pin_body: dict = {
+        "board_id": board_id,
+        "description": (p["caption"] or "")[:500],
+    }
+    if pin_title:
+        pin_body["title"] = pin_title
+    if pin_link.startswith(("http://", "https://")):
+        pin_body["link"] = pin_link
+
+    items = p.get("media_items") or ([m] if m else [])
+    if m and m["video"]:
+        reg = check(
+            c.post(
+                "https://api.pinterest.com/v5/media",
+                headers={**h, "Content-Type": "application/json"},
+                json={"media_type": "video"},
+            )
+        ).json()
+        up_url = upload_url(reg["upload_url"], "pinterest.com", "amazonaws.com", "pinimg.com")
+        media_id = reg["media_id"]
+        up_params = {k: str(v) for k, v in (reg.get("upload_parameters") or {}).items() if k}
+        with path(m).open("rb") as f:
+            up_res = c.post(
+                up_url,
+                data=up_params,
+                files={"file": (path(m).name, f, "video/mp4")},
+            )
+            if up_res.status_code >= 400:
+                raise ProviderError(f"Pinterest video upload failed (HTTP {up_res.status_code}).")
+        poll(
+            lambda: check(
+                c.get(f"https://api.pinterest.com/v5/media/{media_id}", headers=h)
+            ).json().get("status", ""),
+            {"succeeded"},
+            {"failed"},
+        )
+        cover_url = (
+            signed_post_thumbnail(p["id"])
+            if _decode_thumb(p)
+            else signed(m["id"], thumb_only=True)
+        )
+        pin_body["media_source"] = {
+            "source_type": "video_id",
+            "media_id": media_id,
+            "cover_image_url": cover_url,
+        }
+    elif len(items) > 1:
+        pin_body["media_source"] = {
+            "source_type": "multiple_image_urls",
+            "items": [{"url": signed(it["id"])} for it in items[:5]],
+        }
+    elif m:
+        pin_body["media_source"] = {
+            "source_type": "image_url",
+            "url": signed(m["id"]),
+        }
+    else:
+        raise ProviderError("Pinterest requires an image or video.")
+
+    pin = check(
+        c.post(
+            "https://api.pinterest.com/v5/pins",
+            headers={**h, "Content-Type": "application/json"},
+            json=pin_body,
+        )
+    ).json()
+    pin_id = str(pin.get("id") or "")
+    return "published", f"https://www.pinterest.com/pin/{pin_id}" if pin_id else pin_id
+
+
 def build_release_url(network: str, remote: str, kind: str = "") -> str:
     remote = str(remote or "").strip()
     if not remote:
@@ -575,6 +667,8 @@ def build_release_url(network: str, remote: str, kind: str = "") -> str:
         return f"https://www.facebook.com/{remote}"
     if network == "threads":
         return f"https://www.threads.net/post/{remote}"
+    if network == "pinterest":
+        return f"https://www.pinterest.com/pin/{remote}"
     return ""
 
 
@@ -585,5 +679,6 @@ def publish(client, account, post, media):
         "facebook": facebook,
         "instagram": instagram,
         "x": x,
+        "pinterest": pinterest,
     }[account["network"]]
     return adapter(client, account, post, media, bearer(client, account))

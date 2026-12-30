@@ -107,6 +107,7 @@ export default function CalendarPage({
       return `https://www.threads.net/post/${remote}`;
     }
     if (network === "linkedin") return `https://www.linkedin.com/feed/update/${remote}`;
+    if (network === "pinterest") return `https://www.pinterest.com/pin/${remote}`;
     if (network === "threads") return `https://www.threads.net/post/${remote}`;
     return null;
   };
@@ -734,7 +735,7 @@ export default function CalendarPage({
               {p.caption}
             </small>
           )}
-          {(ch || p.author) && (
+          {(p.author || ch) && (
             <small
               className="truncate"
               style={{
@@ -744,9 +745,7 @@ export default function CalendarPage({
                 fontWeight: 600,
               }}
             >
-              {ch ? ch.name : ""}
-              {ch && p.author ? " · " : ""}
-              {p.author ? `by ${p.author}` : ""}
+              {p.author || ch?.name || ""}
             </small>
           )}
         </button>
