@@ -942,42 +942,68 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
                 else GRAPH
             )
             ig_id = ""
+            is_story_post = "/stories/" in remote or (str(r["kind"] or "") == "story" if "kind" in r.keys() else False)
+            ext_id = str(r["external"] or "").strip() if "external" in r.keys() else ""
             if remote.startswith("http"):
                 import re
-                m_sc = re.search(r"/(?:p|reel|tv)/([^/?#]+)", remote)
-                shortcode = m_sc.group(1) if m_sc else ""
-                ext_id = str(r["external"] or "").strip() if "external" in r.keys() else ""
-                if shortcode and ext_id:
-                    try:
-                        mlist = client.get(
-                            f"{ig_graph}/{ext_id}/media",
-                            params={"fields": "id,permalink", "limit": 50},
-                            headers={"Authorization": "Bearer " + tok},
-                        )
-                        if mlist.status_code == 200:
-                            for item in mlist.json().get("data") or []:
-                                if shortcode in str(item.get("permalink") or ""):
-                                    ig_id = str(item.get("id") or "")
-                                    break
-                    except Exception:
-                        pass
+                m_st = re.search(r"/stories/[^/]+/(\d+)", remote)
+                if m_st:
+                    if ext_id:
+                        try:
+                            st_res = client.get(
+                                f"{ig_graph}/{ext_id}/stories",
+                                params={"fields": "id,permalink", "limit": 50},
+                                headers={"Authorization": "Bearer " + tok},
+                            )
+                            if st_res.status_code == 200:
+                                for st in st_res.json().get("data") or []:
+                                    if str(st.get("id") or "") == m_st.group(1) or remote.rstrip("/") in str(st.get("permalink") or "").rstrip("/"):
+                                        ig_id = str(st.get("id") or "")
+                                        break
+                        except Exception:
+                            pass
+                    if not ig_id:
+                        ig_id = m_st.group(1)
+                else:
+                    m_sc = re.search(r"/(?:p|reel|tv)/([^/?#]+)", remote)
+                    shortcode = m_sc.group(1) if m_sc else ""
+                    if shortcode and ext_id:
+                        try:
+                            mlist = client.get(
+                                f"{ig_graph}/{ext_id}/media",
+                                params={"fields": "id,permalink", "limit": 50},
+                                headers={"Authorization": "Bearer " + tok},
+                            )
+                            if mlist.status_code == 200:
+                                for item in mlist.json().get("data") or []:
+                                    if shortcode in str(item.get("permalink") or ""):
+                                        ig_id = str(item.get("id") or "")
+                                        break
+                        except Exception:
+                            pass
             else:
                 ig_id = remote
             if not ig_id:
                 continue
-            try:
-                res = client.get(
-                    f"{ig_graph}/{ig_id}",
-                    params={"fields": "like_count,comments_count"},
-                    headers={"Authorization": "Bearer " + tok},
-                )
-                if res.status_code == 200:
-                    data = res.json() or {}
-                    totals["likes"] += int(data.get("like_count", 0))
-                    totals["comments"] += int(data.get("comments_count", 0))
-            except Exception:
-                pass
-            for metrics in ("reach,saved,shares,views", "reach,saved,plays,shares", "impressions,reach,saved"):
+            if not is_story_post:
+                try:
+                    res = client.get(
+                        f"{ig_graph}/{ig_id}",
+                        params={"fields": "like_count,comments_count"},
+                        headers={"Authorization": "Bearer " + tok},
+                    )
+                    if res.status_code == 200:
+                        data = res.json() or {}
+                        totals["likes"] += int(data.get("like_count", 0))
+                        totals["comments"] += int(data.get("comments_count", 0))
+                except Exception:
+                    pass
+            metric_candidates = (
+                ("views,reach,replies", "views,reach", "reach,impressions,replies", "reach,impressions")
+                if is_story_post
+                else ("reach,saved,shares,views", "reach,saved,plays,shares", "impressions,reach,saved")
+            )
+            for metrics in metric_candidates:
                 try:
                     ins = client.get(
                         f"{ig_graph}/{ig_id}/insights",
@@ -995,6 +1021,8 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
                                 totals["saves"] = max(totals["saves"], val)
                             elif name == "shares":
                                 totals["shares"] = max(totals["shares"], val)
+                            elif name == "replies":
+                                totals["comments"] = max(totals["comments"], val)
                             elif name in ("views", "plays", "impressions"):
                                 totals["views"] = max(totals["views"], val)
                         break
