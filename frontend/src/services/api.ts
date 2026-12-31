@@ -4,15 +4,24 @@ export async function api<T = any>(
   method = "GET",
   body?: unknown,
   signal?: AbortSignal,
-  timeoutMs = 30000,
+  timeoutMs?: number,
 ): Promise<T> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     throw new Error("You appear to be offline. Check your internet connection.");
   }
   const file = body instanceof FormData;
+  const effectiveTimeout =
+    timeoutMs ??
+    (file ||
+    path.startsWith("/media") ||
+    path.startsWith("/hrms/prepare") ||
+    path.startsWith("/hrms/import") ||
+    path.startsWith("/ai/captions")
+      ? 300000
+      : 30000);
   const timeoutSignal =
     typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
-      ? AbortSignal.timeout(timeoutMs)
+      ? AbortSignal.timeout(effectiveTimeout)
       : undefined;
   const mergedSignal =
     signal && timeoutSignal && "any" in AbortSignal
