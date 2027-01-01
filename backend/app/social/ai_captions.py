@@ -102,8 +102,63 @@ def _dedupe_hashtags(text: str) -> str:
     return re.sub(r" {2,}", " ", cleaned).strip()
 
 
-def _sanitize_caption(text: str, max_chars: int) -> str:
+def _extract_brand_contact_block(brand_docs: str, fallback_website: str = "") -> str:
+    """Extract Website & Contact from HRMS brand docs and format with emojis."""
+    text = (brand_docs or "").replace("\xa0", " ")
+    web = ""
+    phone = ""
+    for line in text.splitlines():
+        clean = line.strip()
+        if not clean:
+            continue
+        if not web:
+            mw = re.search(
+                r"(?:official\s+)?website(?:\s+url)?\s*[:\-]\s*(https?://[^\s,]+|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:/[^\s,]*)?)",
+                clean,
+                flags=re.I,
+            )
+            if mw:
+                wval = mw.group(1).strip().rstrip(".,;")
+                if wval.lower() not in ("none", "n/a", "na", "-"):
+                    web = wval if wval.startswith(("http://", "https://")) else f"https://{wval}"
+        if not phone:
+            mp = re.search(
+                r"(?:contact(?:\s+number)?|phone(?:\s+number)?|mobile|whatsapp|helpline)\s*[:\-]\s*([+\d][\d\s().-]{6,22}\d)",
+                clean,
+                flags=re.I,
+            )
+            if mp:
+                phone = re.sub(r"\s+", " ", mp.group(1)).strip()
+    if not web and fallback_website and fallback_website.startswith(("http://", "https://")):
+        web = fallback_website
+    lines = []
+    if web:
+        lines.append(f"🌐 Website: {web}")
+    if phone:
+        lines.append(f"📞 Contact: {phone}")
+    return "\n".join(lines)
+
+
+def _sanitize_caption(text: str, max_chars: int, contact_block: str = "") -> str:
     cleaned = _dedupe_hashtags(str(text or "").strip())
+    # Insert Website / Contact block right before (...) metatags if not already present
+    if contact_block:
+        has_web = "Website:" in cleaned
+        has_phone = "Contact:" in cleaned
+        missing_lines = [
+            ln for ln in contact_block.splitlines()
+            if not (ln.startswith("🌐 Website:") and has_web)
+            and not (ln.startswith("📞 Contact:") and has_phone)
+        ]
+        add_block = "\n".join(missing_lines).strip()
+        if add_block and (max_chars > 500 or len(cleaned) + len(add_block) + 4 <= max_chars):
+            m_meta = re.search(r"\n*\s*(\([^)\n]{10,}\))", cleaned)
+            if m_meta:
+                before = cleaned[: m_meta.start()].rstrip()
+                after = cleaned[m_meta.start() :].lstrip()
+                cleaned = f"{before}\n\n{add_block}\n\n{after}"
+            else:
+                cleaned = f"{cleaned}\n\n{add_block}"
     # Ensure 3 vertical dots (.\n.\n.) sit between (...) metatags and #hashtags
     m = re.search(r"(\([^)\n]{10,}\))\s*(?:\.\s*){0,3}\n*\s*(#\S+.*)$", cleaned, flags=re.S)
     if m and max_chars > 500:
@@ -232,6 +287,7 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
             except Exception:
                 pass
     brand_docs = _fetch_hrms_brand_docs(brand_hint)
+    contact_block = _extract_brand_contact_block(brand_docs, website_url)
 
     profile_lines = []
     for p in platforms:
@@ -257,9 +313,14 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         "  1) Line 1: Strong attention-grabbing Hook (with 1-2 relevant emojis).\n"
         "  2) Body: 2 to 3 short, easy-to-read lines or bullet points explaining the value/story shown across the media.\n"
         "  3) Call-To-Action (CTA): Engaging question or save/share/comment prompt.\n"
-        "  4) Metatags: At least 10 relevant SEO metatags/keywords in parentheses on its own line, e.g. (keyword 1, keyword 2, ..., keyword 10).\n"
-        "  5) Separator: Put 3 vertical dots on separate lines right below the metatags (\\n.\\n.\\n.).\n"
-        "  6) Hashtags: At least 5 relevant #hashtags separated by spaces right below the 3 dots at the very bottom.\n"
+        + (
+            f"  4) Brand Contact (include right before Metatags using this exact format):\n{contact_block}\n"
+            if contact_block
+            else ""
+        )
+        + "  5) Metatags: At least 10 relevant SEO metatags/keywords in parentheses on its own line, e.g. (keyword 1, keyword 2, ..., keyword 10).\n"
+        "  6) Separator: Put 3 vertical dots on separate lines right below the metatags (\\n.\\n.\\n.).\n"
+        "  7) Hashtags: At least 5 relevant #hashtags separated by spaces right below the 3 dots at the very bottom.\n"
         "- BOTH the >= 10 metatags AND >= 5 hashtags MUST be included for EVERY platform (Instagram, Facebook, LinkedIn, YouTube, AND Threads/X — for Threads keep body concise so total length stays <= 500 chars).\n"
         "- Make the caption rich and specific to what is actually shown in the media (never generic filler like 'check out this video').\n"
         "- Never invent prices, discounts, or @mentions.\n"
@@ -415,6 +476,7 @@ def generate_platform_captions(payload: dict) -> dict[str, str]:
         p: _sanitize_caption(
             parsed.get(p, ""),
             PLATFORM_CAPTION_PROFILES.get(p, PLATFORM_CAPTION_PROFILES["instagram"])["max_chars"],
+            contact_block,
         )
         for p in platforms
         if parsed.get(p)
