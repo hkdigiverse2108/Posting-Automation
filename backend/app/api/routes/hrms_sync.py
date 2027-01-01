@@ -379,7 +379,19 @@ def _match_company_id(c, project_name: str) -> int:
     for r in companies:
         if _norm_brand(r["name"]) == target_norm:
             return r["id"]
-    # 2. Prefix / substring match (prefer longest matching company name)
+    # 2. Full token-subset match (e.g. "HK Career" -> "HK DigiVerse Career")
+    target_tokens = set(re.findall(r"[a-z0-9]+", (clean_brand or brand_name).lower()))
+    token_matches = []
+    for r in companies:
+        c_tokens = set(re.findall(r"[a-z0-9]+", (r["name"] or "").lower()))
+        if c_tokens and c_tokens.issubset(target_tokens):
+            # Prefer specific non-generic tokens (e.g. "career" over "hk")
+            score = (len(c_tokens), sum(len(t) for t in c_tokens))
+            token_matches.append((score, r["id"]))
+    if token_matches:
+        token_matches.sort(reverse=True)
+        return token_matches[0][1]
+    # 3. Prefix / substring match (prefer longest matching company name)
     prefix_matches = []
     for r in companies:
         cn = _norm_brand(r["name"])

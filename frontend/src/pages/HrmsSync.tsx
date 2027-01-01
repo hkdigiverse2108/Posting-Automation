@@ -494,7 +494,7 @@ export default function HrmsSync() {
                     )}
                   </div>
 
-                  {edit && (
+                  {edit && (isValidUrl(item.media_url) || isValidUrl(item.thumbnail_url)) ? (
                     <button
                       type="button"
                       className="dark"
@@ -506,7 +506,11 @@ export default function HrmsSync() {
                       <DownloadCloud size={15} />{" "}
                       {preparingId === item.id ? "Preparing…" : "Import & Schedule"}
                     </button>
-                  )}
+                  ) : edit ? (
+                    <span className="chip" style={{ opacity: 0.65, flexShrink: 0 }}>
+                      No media link
+                    </span>
+                  ) : null}
                 </div>
               </div>
             );
