@@ -252,10 +252,13 @@ def save_media_from_tmp(
         w, h, duration = inspect_video(tmp, i)
         tmp.replace(dest)
     else:
+        Image.MAX_IMAGE_PIXELS = 150_000_000
         with Image.open(tmp, formats=["JPEG", "PNG", "WEBP"]) as img:
-            if img.width * img.height > 32000000:
-                raise HTTPException(422, "Image exceeds 32 megapixels")
-            img = ImageOps.exif_transpose(img).convert("RGBA")
+            if img.width * img.height > 150_000_000:
+                raise HTTPException(422, "Image exceeds 150 megapixels")
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail((4096, 4096), Image.Resampling.LANCZOS)
+            img = img.convert("RGBA")
             rgb = Image.new("RGB", img.size, "white")
             rgb.paste(img, mask=img.getchannel("A"))
             rgb.thumbnail((4096, 4096))
