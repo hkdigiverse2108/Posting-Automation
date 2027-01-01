@@ -58,6 +58,7 @@ export default function HrmsSync() {
   const [dateFilter, setDateFilter] = useState<string>(todayStr);
   const [projectFilter, setProjectFilter] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("");
+  const [typeFilter, setTypeFilter] = useState<string>("");
   const [searchInput, setSearchInput] = useState("");
   const search = useDelay(searchInput);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -154,6 +155,12 @@ export default function HrmsSync() {
     }
   };
 
+  const filteredItems = typeFilter
+    ? items.filter(
+        (it) => (it.content_type || "Post").trim().toLowerCase() === typeFilter,
+      )
+    : items;
+
   return (
     <div className="page">
       <div className="head">
@@ -163,7 +170,7 @@ export default function HrmsSync() {
             {dateFilter
               ? `Showing approved posts for ${dateFilter === todayStr ? "Today (" + dateFilter + ")" : dateFilter}`
               : "Showing all upcoming approved posts"}{" "}
-            · {items.length} item{items.length === 1 ? "" : "s"}
+            · {filteredItems.length} item{filteredItems.length === 1 ? "" : "s"}
           </small>
         </div>
         <div className="row" style={{ gap: "10px", alignItems: "center" }}>
@@ -234,6 +241,20 @@ export default function HrmsSync() {
           />
         </div>
 
+        <div style={{ minWidth: "145px", flex: "0 1 160px" }}>
+          <Select
+            value={typeFilter}
+            onChange={setTypeFilter}
+            searchPlaceholder="Search type…"
+            options={[
+              { value: "", label: "All types" },
+              { value: "post", label: "Post" },
+              { value: "reel", label: "Reel" },
+              { value: "story", label: "Story" },
+            ]}
+          />
+        </div>
+
         <div className="row" style={{ gap: "6px", alignItems: "center", flex: "0 0 auto" }}>
           <DatePicker value={dateFilter} onChange={setDateFilter} align="right" />
           <button
@@ -280,7 +301,7 @@ export default function HrmsSync() {
             <div key={n} className="skeleton" style={{ height: "90px", borderRadius: "12px" }} />
           ))}
         </div>
-      ) : items.length === 0 ? (
+      ) : filteredItems.length === 0 ? (
         <div
           className="card"
           style={{
@@ -306,7 +327,7 @@ export default function HrmsSync() {
         </div>
       ) : (
         <div className="stack" style={{ gap: "10px" }}>
-          {items.map((item) => {
+          {filteredItems.map((item) => {
             const expanded = Boolean(expandedIds[item.id]);
             const isLong = (item.caption_text || "").length > 180;
             return (
