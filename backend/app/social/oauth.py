@@ -23,7 +23,7 @@ PROVIDERS = {
     "instagram": (
         "https://www.instagram.com/oauth/authorize",
         "https://api.instagram.com/oauth/access_token",
-        "instagram_business_basic,instagram_business_content_publish",
+        "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights",
     ),
     "linkedin": (
         "https://www.linkedin.com/oauth/v2/authorization",

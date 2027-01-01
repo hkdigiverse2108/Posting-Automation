@@ -105,6 +105,9 @@ def instagram(c, a, p, m, t):
     else:
         video = m["video"]
         is_story = p["kind"] == "story"
+        if is_story:
+            # Pre-generate 9:16 story asset before Meta fetches the URL so it never times out
+            story_fitted_path(m)
         options = {"video_url" if video else "image_url": signed(m["id"], story=is_story)}
         if is_story:
             options["media_type"] = "STORIES"
@@ -123,7 +126,11 @@ def instagram(c, a, p, m, t):
                 else:
                     options["thumb_offset"] = "0"
         try:
-            container = check(c.post(root + "/media", headers=h, data=options)).json()["id"]
+            resp = c.post(root + "/media", headers=h, data=options)
+            if not resp.is_success and (resp.status_code in (502, 503, 504) or "timeout" in resp.text.lower()):
+                time.sleep(3)
+                resp = c.post(root + "/media", headers=h, data=options)
+            container = check(resp).json()["id"]
             wait_container(container)
         except ProviderError as first_err:
             if not (video and p["kind"] != "story" and not t.startswith("IG")):
@@ -228,6 +235,7 @@ def facebook(c, a, p, m, t):
         return "published", with_permalink(post("feed", **feed_kw)["id"])
     if not m["video"]:
         if story:
+            story_fitted_path(m)
             photo = post("photos", published="false", url=signed(m["id"], story=True))["id"]
             sid = post("photo_stories", photo_id=photo)["post_id"]
             surl = with_permalink(sid)

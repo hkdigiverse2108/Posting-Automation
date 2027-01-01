@@ -966,7 +966,9 @@ def _fetch_post_stats_rows(client, rows, fb_reels_cache=None):
                             )
                             if st_res.status_code == 200:
                                 for st in st_res.json().get("data") or []:
-                                    if str(st.get("id") or "") == m_st.group(1) or remote.rstrip("/") in str(st.get("permalink") or "").rstrip("/"):
+                                    st_perm = str(st.get("permalink") or "").rstrip("/")
+                                    st_tail = st_perm.split("?")[0].rstrip("/").split("/")[-1]
+                                    if str(st.get("id") or "") == m_st.group(1) or st_tail == m_st.group(1):
                                         ig_id = str(st.get("id") or "")
                                         break
                         except Exception:
