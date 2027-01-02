@@ -1509,8 +1509,11 @@ export default function Composer({
                               >
                                 {(a as { avatar?: string }).avatar ? (
                                   <img
-                                    src={(a as { avatar?: string }).avatar}
+                                    src={`/api/accounts/${a.id}/avatar`}
                                     alt=""
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = "none";
+                                    }}
                                     style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "6px" }}
                                   />
                                 ) : (
@@ -2767,8 +2770,11 @@ export default function Composer({
                             >
                               {(a as { avatar?: string }).avatar ? (
                                 <img
-                                  src={(a as { avatar?: string }).avatar}
+                                  src={`/api/accounts/${a.id}/avatar`}
                                   alt=""
+                                  onError={(e) => {
+                                    e.currentTarget.style.display = "none";
+                                  }}
                                   style={{
                                     width: "100%",
                                     height: "100%",

@@ -507,3 +507,49 @@ def pinterest_boards(i: int, u=Depends(reader)):
         raise
     except Exception as exc:
         raise HTTPException(502, f"Could not load Pinterest boards: {exc}") from exc
+
+
+@router.get("/accounts/{i}/avatar")
+def account_avatar(i: int, u=Depends(reader)):
+    import time
+    from pathlib import Path
+    import httpx
+    from fastapi.responses import FileResponse
+    from app.core.config import MEDIA
+    from app.social.oauth import fetch_avatar
+
+    rows = q("SELECT * FROM accounts WHERE id=?", i)[0]
+    if not rows:
+        raise HTTPException(404, "Account not found")
+    acc = dict(rows[0])
+    av_dir = MEDIA / "avatars"
+    av_dir.mkdir(exist_ok=True, parents=True)
+    cached = av_dir / f"{i}.jpg"
+    if cached.is_file() and (time.time() - cached.stat().st_mtime) < 86400:
+        return FileResponse(cached, media_type="image/jpeg")
+
+    url = str(acc.get("avatar") or "").strip()
+    img_bytes = b""
+    try:
+        with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(10, connect=4)) as client:
+            if url.startswith("http"):
+                r = client.get(url)
+                if r.status_code == 200 and (r.headers.get("content-type") or "").startswith("image/"):
+                    img_bytes = r.content
+            if not img_bytes and not acc.get("sandbox") and acc.get("token"):
+                fresh_url = fetch_avatar(client, acc)
+                if fresh_url and fresh_url.startswith("http"):
+                    r2 = client.get(fresh_url)
+                    if r2.status_code == 200 and (r2.headers.get("content-type") or "").startswith("image/"):
+                        img_bytes = r2.content
+                        with db(True) as c:
+                            c.execute("UPDATE accounts SET avatar=? WHERE id=?", (fresh_url, i))
+                        cache_del("workspace")
+    except Exception:
+        pass
+    if img_bytes:
+        cached.write_bytes(img_bytes)
+        return FileResponse(cached, media_type="image/jpeg")
+    if cached.is_file():
+        return FileResponse(cached, media_type="image/jpeg")
+    raise HTTPException(404, "Avatar unavailable")
