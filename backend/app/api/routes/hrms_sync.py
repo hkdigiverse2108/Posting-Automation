@@ -320,7 +320,10 @@ def list_hrms_cc_items(
         }
     for item in items:
         item["already_imported"] = item.get("id") in imported_ids
-    return {"configured": True, "total": len(items), "items": items}
+    hrms_web_url = (getenv("HRMS_WEB_URL") or "").strip().rstrip("/")
+    if not hrms_web_url and base:
+        hrms_web_url = base.replace("://api-hrms.", "://hrms.").replace("://api.", "://")
+    return {"configured": True, "total": len(items), "hrms_web_url": hrms_web_url, "items": items}
 
 
 class HrmsImportRequest(BaseModel):

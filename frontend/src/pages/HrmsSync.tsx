@@ -52,6 +52,7 @@ export default function HrmsSync() {
   const [configured, setConfigured] = useState(true);
   const [projects, setProjects] = useState<HrmsProject[]>([]);
   const [items, setItems] = useState<HrmsCcItem[]>([]);
+  const [hrmsWebUrl, setHrmsWebUrl] = useState("https://hrms.hkdigiverse.com");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -93,9 +94,12 @@ export default function HrmsSync() {
     }
     if (search.trim()) params.set("search", search.trim());
     const qs = params.toString();
-    api<{ configured: boolean; items: HrmsCcItem[] }>("/hrms/cc-items" + (qs ? "?" + qs : ""))
+    api<{ configured: boolean; hrms_web_url?: string; items: HrmsCcItem[] }>(
+      "/hrms/cc-items" + (qs ? "?" + qs : ""),
+    )
       .then((res) => {
         setConfigured(Boolean(res.configured));
+        if (res.hrms_web_url) setHrmsWebUrl(res.hrms_web_url);
         setItems(res.items || []);
       })
       .catch((e) => setError((e as Error).message || "Failed to load HRMS Content Calendar"))
@@ -494,23 +498,34 @@ export default function HrmsSync() {
                     )}
                   </div>
 
-                  {edit && (isValidUrl(item.media_url) || isValidUrl(item.thumbnail_url)) ? (
-                    <button
-                      type="button"
-                      className="dark"
-                      style={{ flexShrink: 0 }}
-                      disabled={preparingId === item.id}
-                      aria-busy={preparingId === item.id}
-                      onClick={() => openImport(item)}
+                  <div className="row" style={{ gap: "8px", flexShrink: 0, alignItems: "center" }}>
+                    <a
+                      href={`${hrmsWebUrl}/work/projects?open_cc=1&project_id=${encodeURIComponent(item.project_id)}&cc_item_id=${encodeURIComponent(item.id)}&month=${encodeURIComponent((item.schedule_date || "").slice(0, 7))}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="chip"
+                      style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "5px" }}
                     >
-                      <DownloadCloud size={15} />{" "}
-                      {preparingId === item.id ? "Preparing…" : "Import & Schedule"}
-                    </button>
-                  ) : edit ? (
-                    <span className="chip" style={{ opacity: 0.65, flexShrink: 0 }}>
-                      No media link
-                    </span>
-                  ) : null}
+                      <ExternalLink size={14} /> Open CC
+                    </a>
+                    {edit && (isValidUrl(item.media_url) || isValidUrl(item.thumbnail_url)) ? (
+                      <button
+                        type="button"
+                        className="dark"
+                        style={{ flexShrink: 0 }}
+                        disabled={preparingId === item.id}
+                        aria-busy={preparingId === item.id}
+                        onClick={() => openImport(item)}
+                      >
+                        <DownloadCloud size={15} />{" "}
+                        {preparingId === item.id ? "Preparing…" : "Import & Schedule"}
+                      </button>
+                    ) : edit ? (
+                      <span className="chip" style={{ opacity: 0.65, flexShrink: 0 }}>
+                        No media link
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
               </div>
             );
